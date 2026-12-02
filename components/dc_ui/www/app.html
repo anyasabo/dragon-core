@@ -2680,12 +2680,16 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     lastBeat = Date.now();
     if(lease) leaseWarn('');
   }
-  /* The lease of this tab is gone. If the device still runs POWER_ON and no other
-     controller has a live lease, the run ends with a fault when the lease expires. */
+  /* The lease of this tab is gone. If the device still runs POWER_ON with no
+     deadline and no other controller has a live lease, the run ends with a fault
+     when the lease expires. A run with a deadline (power_on.remaining_seconds,
+     for example a timed run of another client) has no lease and ends without a
+     fault, so it gets no warning. */
   function loseLease(s){
     lease = null;
     var l = (s && s.control && s.control.lease) || {};
-    if(s && s.mode==='power_on' && !(l.active && l.owner!==actor))
+    var timed = !!(s && s.power_on && s.power_on.remaining_seconds > 0);
+    if(s && s.mode==='power_on' && !timed && !(l.active && l.owner!==actor))
       leaseWarn('This tab lost its Manual heat lease. If no controller renews it, the device stops with a fault in '+leaseTtlText()+' or less. Press Stop to end the run now.');
   }
   /* Called by apply() for each accepted snapshot. */
