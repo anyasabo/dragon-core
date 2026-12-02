@@ -1,0 +1,1 @@
+{"storage":{"path":"/usb/","name":"usb","read_only":false},"printer":{"state":"PRINTING","temp_bed":110.0,"target_bed":110.0,"temp_nozzle":260.1,"target_nozzle":260.0,"temp_chamber":48.3,"target_chamber":60.0,"axis_z":0.4,"flow":100,"speed":100,"fan_hotend":7650,"fan_print":0}}
