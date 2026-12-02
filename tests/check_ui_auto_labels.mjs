@@ -107,11 +107,14 @@ r = render(state({ requested: 60, effective: 50, material: "ASA", targetSource: 
 assert.match(r.status, /50 °C/);
 assert.match(r.status, /printer’s chamber target/);
 assert.doesNotMatch(r.status, /zone|preheat/);
-// Printer target 0: AUTO is armed and waits for the printer.
+// Effective target 0 with the printer as source: no target, or no print (the
+// firmware follows the printer target only during a print). AUTO is armed and
+// waits. The text must not claim that the printer has no target.
 r = render(state({ engaged: false, requested: 60, effective: 0, material: "ASA",
                    targetSource: "printer_chamber" }), true);
 assert.match(r.status, /^Armed/);
-assert.match(r.status, /printer has no chamber target/);
+assert.match(r.status, /waiting for a print with a chamber target/);
+assert.doesNotMatch(r.status, /printer has no chamber target/);
 // Equal values: target.source tells the two sources apart.
 r = render(state({ requested: 55, effective: 55, material: "PETG", targetSource: "bed_preheat" }), true);
 assert.match(r.status, /from bed preheat\.$/);

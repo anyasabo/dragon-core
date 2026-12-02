@@ -2808,7 +2808,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var printerTarget = !!(s.target && s.target.source==='printer_chamber');
     var desc = document.getElementById('a-desc');
     if(desc) desc.innerHTML = printerTarget
-      ? '<strong>Automatic mode:</strong> the printer sends its own chamber target, and the chamber follows it. Filament zones and the bed preheat do not apply. With no chamber target on the printer, the chamber stays idle.'
+      ? '<strong>Automatic mode:</strong> the printer sends its own chamber target, and the chamber follows it. Filament zones and the bed preheat do not apply. It heats only while the printer prints. With no print, or no chamber target on the printer, the chamber stays idle.'
       : bedFollow
       ? '<strong>Automatic mode:</strong> the chamber follows the printer’s bed — while a print runs it heats to the <strong>Chamber target</strong> once the bed setpoint reaches the <strong>Bed threshold</strong> below. Your printer reports no filament type, so set the bed→chamber rule here.'
       : '<strong>Automatic mode:</strong> while a print runs, the chamber follows the loaded filament’s profile — set the per-filament targets in <strong>Filament Zones</strong> on the dashboard. With <strong>Follow the bed for preheat</strong> enabled, it uses the <strong>Preheat target</strong> above until a filament zone is reported. With no print, or without preheat and a matching zone, the chamber stays idle. Requires a connected printer.';
@@ -2841,7 +2841,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
       else setStatus('a-status', 'Not armed.');
     }
     else if(eng) setStatus('a-status', 'Engaged — chamber target is '+tgt+' °C, from '+autoTargetSource(s)+'.', 'is-live');
-    else if(armed && printerTarget) setStatus('a-status', 'Armed — the printer has no chamber target.', 'is-live');
+    else if(armed && printerTarget) setStatus('a-status', 'Armed — waiting for a print with a chamber target on the printer.', 'is-live');
     else if(armed) setStatus('a-status', 'Armed — chamber heat is currently off.', 'is-live');
     else setStatus('a-status', 'Not armed.');
   }
