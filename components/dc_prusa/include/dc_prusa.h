@@ -15,6 +15,10 @@
 // tests/integration/test_prusa_link.py):
 //   /api/v1/status -> printer.temp_bed / printer.target_bed (floats),
 //                     printer.state (enum string)    [modern v1 API]
+//                     printer.temp_chamber / printer.target_chamber (floats,
+//                     OPTIONAL: only a printer firmware with chamber support
+//                     sends them; stock Buddy firmware does not. Their absence
+//                     never fails the poll. See chamber_temp / chamber_target.)
 //   /api/v1/job    -> file.meta."filament_type" (string) and, for multi-toolhead
 //                     printers (e.g. XL), "filament_type per tool" +
 //                     "filament used [mm] per tool" arrays (the printed slot is
@@ -51,6 +55,14 @@ typedef struct {
     bool  online;               // convenience: state == DC_PRUSA_ONLINE
     float bed_temp;             // printer.temp_bed (°C); NaN if never read
     float bed_target;           // printer.target_bed (°C; 0 = bed off)
+    float chamber_temp;         // printer.temp_chamber (°C). NaN when the field is
+                                // absent, null, not a finite number, or the status
+                                // is stale / not online.
+    float chamber_target;       // printer.target_chamber (°C). NaN when the printer
+                                // does not send the field (no support, e.g. stock
+                                // firmware), or the status is stale / not online.
+                                // 0 = the printer supports it but has no target.
+                                // Not clamped: the consumer must clamp.
     char  printer_state[12];    // printer.state ("IDLE"/"PRINTING"/...)
     char  material[24];         // printing filament type from PrusaLink; empty when
                                 // not printing, unavailable, or its sample is stale
@@ -67,7 +79,8 @@ esp_err_t dc_prusa_set_config(const dc_prusa_config_t *cfg);
 esp_err_t dc_prusa_get_config(dc_prusa_config_t *out);
 // Returns a freshness-filtered snapshot. If no complete status has arrived within
 // 15 seconds, online is false, an ONLINE/CONNECTING state is reported as OFFLINE,
-// bed_temp is NaN, bed_target is 0, and printer_state and material are empty.
+// bed_temp is NaN, bed_target is 0, chamber_temp and chamber_target are NaN, and
+// printer_state and material are empty.
 esp_err_t dc_prusa_get_status(dc_prusa_status_t *out);
 
 // Wipe saved PrusaLink config (factory reset).
@@ -77,6 +90,6 @@ esp_err_t dc_prusa_clear_config(void);
 // follows the filament's chamber zone (like Bambu/Moonraker); when it is absent or
 // has no configured zone, AUTO stays idle (filament-follow only — no bed-follow).
 // This component still reports bed_temp / bed_target / state for display and for any
-// future bed-based rule, plus `material`.
+// future bed-based rule, plus `material` and the optional chamber_temp / chamber_target.
 
 #define DC_PRUSA_DEFAULT_PORT 80
