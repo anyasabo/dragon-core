@@ -1,9 +1,10 @@
 // libFuzzer harness for the PrusaLink JSON parsers in dc_prusa_parse.h.
-// The input is the HTTP body of /api/v1/job or /api/printer, as the device
-// receives it. Both parsers get each input, because the device can receive any
-// body on either URL. Build and run: tests/run_fuzz.sh.
+// The input is the HTTP body of /api/v1/status, /api/v1/job or /api/printer, as
+// the device receives it. All parsers get each input, because the device can
+// receive any body on each URL. Build and run: tests/run_fuzz.sh.
 #include "dc_prusa_parse.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     check_out(out, sizeof out, ok);
     ok = dc_prusa_parse_printer_material(json, tiny, sizeof tiny);
     check_out(tiny, sizeof tiny, ok);
+
+    // A status sample has finite bed values and a non-empty, terminated state.
+    // A chamber value is finite or NaN, never infinite.
+    dc_prusa_status_sample_t st;
+    if (dc_prusa_parse_status(json, &st)) {
+        if (!isfinite(st.bed_temp) || !isfinite(st.bed_target)) abort();
+        if (st.state[0] == '\0' || memchr(st.state, '\0', sizeof st.state) == NULL) abort();
+        if (isinf(st.chamber_temp) || isinf(st.chamber_target)) abort();
+    }
 
     free(json);
     return 0;
