@@ -1,10 +1,11 @@
 #pragma once
 
-// Pure PrusaLink JSON material parsers, factored out of dc_prusa so they can be
-// host-tested against real Buddy/PrusaLink payloads (see tests). They take a JSON
-// string and write a filament token to `out`; they touch no module state, no
-// network, and no locks — the poll loop in dc_prusa.c owns all of that.
+// Pure PrusaLink JSON parsers (status and material), factored out of dc_prusa so
+// they can be host-tested against real Buddy/PrusaLink payloads (see tests). They
+// take a JSON string and write to `out`; they touch no module state, no network,
+// and no locks — the poll loop in dc_prusa.c owns all of that.
 
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
@@ -14,6 +15,62 @@
 
 #define DC_PRUSA_MAT_MAX    24   // filament_type token cap (matches status.material)
 #define DC_PRUSA_TOOLS_MAX  5    // Prusa XL: up to 5 toolheads
+#define DC_PRUSA_STATE_MAX  12   // printer.state token cap (matches status.printer_state)
+
+// One parsed /api/v1/status sample.
+typedef struct {
+    float bed_temp;
+    float bed_target;
+    float chamber_temp;     // NaN: absent, null, wrong type or not finite
+    float chamber_target;   // NaN: same as chamber_temp (absent = no printer support)
+    char  state[DC_PRUSA_STATE_MAX];
+} dc_prusa_status_sample_t;
+
+// Return the value of an optional number field, or NaN if the field is absent,
+// null, of a different type, or not finite (cJSON parses 1e999 as infinity).
+static inline float dc_prusa_optional_number(const cJSON *obj, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!cJSON_IsNumber(v) || !isfinite(v->valuedouble)) return NAN;
+    float f = (float)v->valuedouble;
+    return isfinite(f) ? f : NAN;
+}
+
+// Parse one /api/v1/status body. STRICT for the bed and the state: a valid sample
+// must carry printer.temp_bed AND printer.target_bed as finite numbers AND a
+// non-empty printer.state string, else it returns false and leaves `out` untouched
+// (the caller then fails to OFFLINE). The chamber fields are OPTIONAL: stock Buddy
+// firmware does not send them, so their absence never fails the parse.
+static inline bool dc_prusa_parse_status(const char *json, dc_prusa_status_sample_t *out)
+{
+    if (!json || !out) return false;
+    cJSON *root = cJSON_Parse(json);
+    if (!root) return false;
+
+    dc_prusa_status_sample_t s = { .bed_temp = NAN, .bed_target = NAN,
+                                   .chamber_temp = NAN, .chamber_target = NAN };
+    const char *state = NULL;
+    cJSON *pr = cJSON_GetObjectItemCaseSensitive(root, "printer");
+    if (cJSON_IsObject(pr)) {
+        cJSON *tb = cJSON_GetObjectItemCaseSensitive(pr, "temp_bed");
+        cJSON *gb = cJSON_GetObjectItemCaseSensitive(pr, "target_bed");
+        cJSON *st = cJSON_GetObjectItemCaseSensitive(pr, "state");
+        if (cJSON_IsNumber(tb)) s.bed_temp = (float)tb->valuedouble;
+        if (cJSON_IsNumber(gb)) s.bed_target = (float)gb->valuedouble;
+        if (cJSON_IsString(st)) state = st->valuestring;
+        s.chamber_temp = dc_prusa_optional_number(pr, "temp_chamber");
+        s.chamber_target = dc_prusa_optional_number(pr, "target_chamber");
+    }
+
+    bool ok = isfinite(s.bed_temp) && isfinite(s.bed_target) && state && state[0];
+    if (ok) {
+        strncpy(s.state, state, sizeof(s.state) - 1);
+        s.state[sizeof(s.state) - 1] = '\0';
+        *out = s;
+    }
+    cJSON_Delete(root);
+    return ok;
+}
 
 // Parse a /api/v1/job body for the printing filament type into `out`. Reads
 // file.meta."filament_type" (scalar, single-toolhead) or, when a per-tool list is

@@ -44,10 +44,14 @@ static dc_prusa_status_t s_status = {
     .online = false,
     .bed_temp = NAN,
     .bed_target = 0.0f,
+    .chamber_temp = NAN,
+    .chamber_target = NAN,
     .printer_state = "",
     .material = "",
     .status_age_ms = UINT32_MAX,
 };
+_Static_assert(sizeof(s_status.printer_state) == DC_PRUSA_STATE_MAX,
+               "printer_state and the parsed state must have the same size");
 static int64_t s_status_us = 0;  // monotonic timestamp of last complete status sample
 static int64_t s_material_us = 0; // monotonic timestamp of last material sample
 
@@ -110,55 +114,36 @@ static char s_resp[RESP_MAX];
 
 static bool state_is_printing(const char *state);
 
-// Parse printer.{temp_bed,target_bed,state} into s_status under s_lock. Returns true
-// only if the body was valid PrusaLink JSON carrying a printer object — so a wrong
-// host that answers 200 with non-JSON (e.g. another web UI's HTML) fails to OFFLINE
-// rather than masquerading as a connected printer.
-// Parse one /api/v1/status body into s_status. STRICT + ATOMIC: a valid live sample
-// must carry printer.temp_bed AND printer.target_bed as finite numbers AND a non-empty
-// printer.state string. Anything short of that (a partial body, a non-numeric field, a
-// printer object missing target_bed) returns false so the caller fails to OFFLINE — it
-// must NEVER leave a stale bed_target in place and keep the chamber heating. The whole
-// sample is staged in locals and committed under the lock in one shot (no partial write).
+// Parse one /api/v1/status body into s_status. STRICT + ATOMIC: the pure parser
+// (dc_prusa_parse_status) accepts only a body with finite printer.temp_bed AND
+// printer.target_bed AND a non-empty printer.state, so a wrong host that answers
+// 200 with non-JSON, or a partial body, fails to OFFLINE — it must NEVER leave a
+// stale bed_target in place and keep the chamber heating. The optional chamber
+// fields are NaN when absent. The sample is committed under the lock in one shot.
 static bool parse_status(const char *json)
 {
-    cJSON *root = cJSON_Parse(json);
-    if (!root) return false;
+    dc_prusa_status_sample_t sample;
+    if (!dc_prusa_parse_status(json, &sample)) return false;
 
-    float bed_temp = NAN, bed_target = NAN;
-    const char *state = NULL;
-    cJSON *pr = cJSON_GetObjectItemCaseSensitive(root, "printer");
-    if (cJSON_IsObject(pr)) {
-        cJSON *tb = cJSON_GetObjectItemCaseSensitive(pr, "temp_bed");
-        cJSON *gb = cJSON_GetObjectItemCaseSensitive(pr, "target_bed");
-        cJSON *st = cJSON_GetObjectItemCaseSensitive(pr, "state");
-        if (cJSON_IsNumber(tb)) bed_temp = (float)tb->valuedouble;
-        if (cJSON_IsNumber(gb)) bed_target = (float)gb->valuedouble;
-        if (cJSON_IsString(st)) state = st->valuestring;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool was_printing = state_is_printing(s_status.printer_state);
+    bool is_printing = state_is_printing(sample.state);
+    if (!is_printing) {
+        s_status.material[0] = '\0';
+        s_material_us = 0;
+    } else if (!was_printing) {
+        s_status.material[0] = '\0';
+        s_material_us = 0;
     }
-
-    bool ok = isfinite(bed_temp) && isfinite(bed_target) && state && state[0];
-    if (ok) {
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        bool was_printing = state_is_printing(s_status.printer_state);
-        bool is_printing = state_is_printing(state);
-        if (!is_printing) {
-            s_status.material[0] = '\0';
-            s_material_us = 0;
-        } else if (!was_printing) {
-            s_status.material[0] = '\0';
-            s_material_us = 0;
-        }
-        s_status.bed_temp = bed_temp;
-        s_status.bed_target = bed_target;
-        strncpy(s_status.printer_state, state, sizeof(s_status.printer_state) - 1);
-        s_status.printer_state[sizeof(s_status.printer_state) - 1] = '\0';
-        s_status_us = esp_timer_get_time();
-        s_status.status_age_ms = 0;
-        xSemaphoreGive(s_lock);
-    }
-    cJSON_Delete(root);
-    return ok;
+    s_status.bed_temp = sample.bed_temp;
+    s_status.bed_target = sample.bed_target;
+    s_status.chamber_temp = sample.chamber_temp;
+    s_status.chamber_target = sample.chamber_target;
+    memcpy(s_status.printer_state, sample.state, sizeof(s_status.printer_state));
+    s_status_us = esp_timer_get_time();
+    s_status.status_age_ms = 0;
+    xSemaphoreGive(s_lock);
+    return true;
 }
 
 // Response buffer for /api/v1/job (separate from s_resp: the job body carries
@@ -205,8 +190,8 @@ static void set_state(dc_prusa_state_t st)
     s_status.state = st;
     s_status.online = (st == DC_PRUSA_ONLINE);
     if (st != DC_PRUSA_ONLINE) {
-        s_status.bed_target = 0.0f;      // fail-safe: don't hold a stale follow
-        s_status.material[0] = '\0';     // and don't hold a stale filament zone
+        // Fail-safe: don't hold a stale bed or chamber follow, or a stale filament zone.
+        dc_prusa_status_clear_follow(&s_status);
         s_material_us = 0;
     }
     xSemaphoreGive(s_lock);
