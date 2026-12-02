@@ -35,6 +35,7 @@ const context = {
   setStatus: (id, message) => { assert.equal(id, "m-status"); statuses.push(message); },
   command: (name, args) => { sent.push({ name, args }); return Promise.resolve({ lease_id: "test" }); },
   runCmd: (_id, promise) => promise,
+  takeLease: (id) => { context.lease = id || null; },
 };
 vm.runInNewContext(code, context, { filename: "dc_ui-manual-handler.js" });
 

@@ -290,6 +290,12 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
 .mode-feedback{ min-height: 16px; margin-top: 2px; font-size: 12px; color: var(--muted-foreground); }
 .mode-feedback.is-error{ color: var(--destructive); }
 .mode-feedback.is-ok{ color: var(--viz-series-2); }
+/* Lease / trip warning above the pages of the heater app (visible on each tab). */
+.lease-warn{ flex: none; display: flex; align-items: center; gap: 8px; margin-bottom: 9px;
+  padding: 8px 11px; border: 1px solid var(--destructive); border-radius: 5px;
+  color: var(--destructive); font-size: 12px; font-weight: 600; }
+.lease-warn[hidden]{ display: none; }
+.lease-warn span{ flex: 1; }
 .settings-links{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .settings-links .btn{ gap: 6px; text-decoration: none; }
 
@@ -703,6 +709,8 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     </nav>
 
     <main class="main" data-page="home">
+
+      <div class="lease-warn" id="db-lease-warn" role="alert" hidden><span id="db-lease-warn-text"></span><button class="btn btn-sm" type="button" id="db-lease-warn-close" aria-label="Dismiss warning">&times;</button></div>
 
       <!-- Dashboard (home). Live-bound to /api/v2/state + /api/v2/events. -->
       <div class="grid">
@@ -2451,6 +2459,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(!s || s.api_version!==2) return;
     if(last && s.boot_id===last.boot_id && s.state_revision<rev) return;
     if(last && s.boot_id!==last.boot_id) lease=null;   // device rebooted -> our lease is gone
+    var prev=last;
     last=s; rev=s.state_revision;
 
     var c=s.sensors.chamber, p=s.sensors.ptc, l=s.control.lease;
@@ -2571,8 +2580,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     /* Clear-fault affordance appears only while a fault is latched. */
     $('db-clear').hidden = !s.safety.fault_latched;
 
-    /* Drop our lease if it is no longer the active POWER_ON lease we own. */
-    if(!l.active || !lease || l.owner!==actor) lease=null;
+    checkLease(prev, s);
 
     syncControls(s);   /* U2: keep Manual/Automatic/Dry screens live-bound */
     setConn(true);
@@ -2591,7 +2599,8 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
           if(t){ localStorage.setItem('db_tok', t); return request(path, body, true); }
         }
         if(j.state) apply(j.state);
-        if(!r.ok) throw j;
+        /* Keep the HTTP status: heartbeat() drops its lease only on 409 stale_lease. */
+        if(!r.ok) throw Object.assign({http_status:r.status}, j);
         return j;
       });
     });
@@ -2603,7 +2612,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   }
   function powerOn(t){
     lease=null;
-    command('power_on', {target_c:t}).then(function(r){ lease=r.lease_id||null; }).catch(function(){ lease=null; });
+    command('power_on', {target_c:t}).then(function(r){ takeLease(r.lease_id); }).catch(function(){ lease=null; });
   }
   function setOff(){
     lease=null;
@@ -2613,10 +2622,55 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     command('filter', {percent:0}).catch(function(){});
   }
 
+  /* ---- Manual heat lease. The device ends a POWER_ON run with a latched fault
+     ("Web controller lease expired") if nobody renews its 5 min lease. So this tab
+     keeps the lease that it received until the device says that the lease is gone:
+     HTTP 409 stale_lease, or a state where the lease is not active or has another
+     owner. A network error (for example a connection reset) or a 5xx keeps the
+     lease, and the next tick tries again.
+     Period: 15 s gives about 20 tries in one lease. A hidden tab throttles timers
+     (Chrome: one wake-up each minute after 5 min hidden, see
+     https://developer.chrome.com/blog/timer-throttling-in-chrome-88), so
+     maybeHeartbeat() also runs on each SSE snapshot (2 s telemetry), which a
+     browser does not throttle, and a heartbeat goes out when the tab is visible
+     again. ---- */
+  var LEASE_BEAT_MS = 15000, lastBeat = 0;
+  function leaseWarn(msg){
+    $('db-lease-warn-text').textContent = msg || '';
+    $('db-lease-warn').hidden = !msg;
+  }
+  function takeLease(id){
+    lease = id || null;
+    lastBeat = Date.now();
+    if(lease) leaseWarn('');
+  }
+  /* The lease of this tab is gone. If the device still runs POWER_ON and no other
+     controller has a live lease, the run ends with a fault when the lease expires. */
+  function loseLease(s){
+    lease = null;
+    var l = (s && s.control && s.control.lease) || {};
+    if(s && s.mode==='power_on' && !(l.active && l.owner!==actor))
+      leaseWarn('This tab lost its Manual heat lease. If no controller renews it, the device stops with a fault in 5 min or less. Press Stop to end the run now.');
+  }
+  /* Called by apply() for each accepted snapshot. */
+  function checkLease(prev, s){
+    var l = (s.control && s.control.lease) || {};
+    if(lease && (!l.active || l.owner!==actor)) loseLease(s);
+    if(s.safety.fault_latched && prev && !prev.safety.fault_latched)
+      leaseWarn('The heater stopped with a fault: '+(s.safety.reason||'unknown')+'. Read the reason, then clear the fault.');
+    maybeHeartbeat();
+  }
   /* Heartbeat only the exact POWER_ON lease this tab created (never a passive one). */
   function heartbeat(){
     if(!lease || !last || last.mode!=='power_on') return;
-    request('/api/v2/heartbeat', {api_version:2, lease_id:lease}).catch(function(){ lease=null; });
+    var id = lease;
+    lastBeat = Date.now();
+    request('/api/v2/heartbeat', {api_version:2, lease_id:id}).catch(function(j){
+      if(lease===id && j && j.http_status===409 && j.error==='stale_lease') loseLease(last);
+    });
+  }
+  function maybeHeartbeat(){
+    if(Date.now()-lastBeat >= LEASE_BEAT_MS) heartbeat();
   }
 
   /* ---- Live data: initial GET /state, then SSE, with a serialized poll fallback. ---- */
@@ -2901,7 +2955,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   $('m-start').addEventListener('click', function(){
     if(!manualStartAllowed(last)) return;
     lease=null;
-    runCmd('m-msg', command('power_on', {target_c:fields.man.val}).then(function(r){ lease=r.lease_id||null; touched.man=0; }));
+    runCmd('m-msg', command('power_on', {target_c:fields.man.val}).then(function(r){ takeLease(r.lease_id); touched.man=0; }));
   });
   $('a-action').addEventListener('click', function(){
     if(last && last.mode==='auto'){ runCmd('a-msg', command('off', {})); }
@@ -3335,7 +3389,12 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     .then(function(s){ if(s) apply(s); })
     .catch(function(){})
     .finally(events);
-  setInterval(heartbeat, 30000);
+  /* Tick faster than LEASE_BEAT_MS, so timer jitter cannot skip a whole period. */
+  setInterval(maybeHeartbeat, 5000);
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState==='visible') heartbeat();
+  });
+  $('db-lease-warn-close').addEventListener('click', function(){ leaseWarn(''); });
 })();
 </script>
 </body>
