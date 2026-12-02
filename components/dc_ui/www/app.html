@@ -2859,8 +2859,11 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(followBedNote) followBedNote.textContent = armed
       ? 'Turn AUTO off to change this option.'
       : 'Uses the preheat target shown above until the printer reports a filament zone.';
+    var printerTarget = !!(s.target && s.target.source==='printer_chamber');
     var desc = document.getElementById('a-desc');
-    if(desc) desc.innerHTML = bedFollow
+    if(desc) desc.innerHTML = printerTarget
+      ? '<strong>Automatic mode:</strong> the printer sends its own chamber target, and the chamber follows it. Filament zones and the bed preheat do not apply. With no chamber target on the printer, the chamber stays idle.'
+      : bedFollow
       ? '<strong>Automatic mode:</strong> the chamber follows the printer’s bed — while a print runs it heats to the <strong>Chamber target</strong> once the bed setpoint reaches the <strong>Bed threshold</strong> below. Your printer reports no filament type, so set the bed→chamber rule here.'
       : '<strong>Automatic mode:</strong> while a print runs, the chamber follows the loaded filament’s profile — set the per-filament targets in <strong>Filament Zones</strong> on the dashboard. With <strong>Follow the bed for preheat</strong> enabled, it uses the <strong>Preheat target</strong> above until a filament zone is reported. With no print, or without preheat and a matching zone, the chamber stays idle. Requires a connected printer.';
     var actBtn = $('a-action');
@@ -2892,22 +2895,27 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
       else setStatus('a-status', 'Not armed.');
     }
     else if(eng) setStatus('a-status', 'Engaged — chamber target is '+tgt+' °C, from '+autoTargetSource(s)+'.', 'is-live');
+    else if(armed && printerTarget) setStatus('a-status', 'Armed — the printer has no chamber target.', 'is-live');
     else if(armed) setStatus('a-status', 'Armed — chamber heat is currently off.', 'is-live');
     else setStatus('a-status', 'Not armed.');
   }
-  /* Where target.effective_c of an engaged AUTO comes from, as text. The state has
-     no field for it, so infer it as pb_policy selects the target: a matched
-     filament zone wins, else the bed preheat uses target.requested_c. A filament
-     with no matched zone also falls back to the preheat. If the two values are
-     the same, the state cannot tell them apart, so the text names both.
-     To add a source (for example the printer chamber target), add its check
-     first and return its text. */
+  /* Where target.effective_c of an engaged AUTO comes from, as text. Firmware that
+     reports target.source (printer_chamber, filament_zone, bed_preheat) gives the
+     answer. Older firmware has no field for it, so infer it as pb_policy selects
+     the target: a matched filament zone wins, else the bed preheat uses
+     target.requested_c. A filament with no matched zone also falls back to the
+     preheat. If the two values are the same, the state cannot tell them apart,
+     so the text names both. */
   function autoTargetSource(s){
     var env = s.environment || {};
     var followBed = !!(s.params && s.params.auto_follow_bed);
     var fila = env.control_source==='bambu' ? (env.bambu_printing ? env.bambu_filament : null)
                                             : (env.material || null);
     var zone = fila ? 'the '+fila+' filament zone' : 'the filament zone';
+    var src = s.target && s.target.source;
+    if(src==='printer_chamber') return 'the printer’s chamber target';
+    if(src==='filament_zone') return zone;
+    if(src==='bed_preheat') return 'bed preheat';
     if(!followBed) return zone;
     if(!fila) return 'bed preheat';
     if(Math.round(s.target.effective_c)!==Math.round(s.target.requested_c)) return zone;
