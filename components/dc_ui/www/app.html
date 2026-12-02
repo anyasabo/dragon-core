@@ -2994,7 +2994,12 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     flash('a-follow-msg', 'Saving…');
     request('/settings?follow_min='+mn+'&follow_max='+mx+'&follow_above='+$('a-follow-above').value, {})
       .then(function(){ touched.follow=0; flash('a-follow-msg', 'Saved.', 'is-ok'); })
-      .catch(function(){ flash('a-follow-msg', 'Rejected: the maximum must not be above the max setting.', 'is-error'); });
+      .catch(function(j){
+        /* request() gives the JSON error of the device, or only http_status for a
+           plain-text error (as /settings sends). A network error is an Error. */
+        var why = (j && (j.message || j.error)) || (j && j.http_status ? 'HTTP '+j.http_status : 'no answer');
+        flash('a-follow-msg', 'Rejected: '+why+'.', 'is-error');
+      });
   });
   ['a-follow-min','a-follow-max','a-follow-above'].forEach(function(id){
     $(id).addEventListener('input', function(){ touched.follow=1; followText(); });

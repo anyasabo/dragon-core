@@ -95,6 +95,24 @@ el("a-follow-save").listeners.click();
 assert.equal(requests.length, 0, "a bad range is not sent");
 assert.match(el("a-follow-msg").textContent, /30/);
 
+// 5b. A rejection shows what the device said, else the HTTP status.
+let failWith = null;
+context.request = (path) => { requests.push(path); return failWith ? Promise.reject(failWith) : Promise.resolve({}); };
+el("a-follow-min").value = "40"; el("a-follow-max").value = "70";
+failWith = { http_status: 400 };
+el("a-follow-save").listeners.click();
+await new Promise((r) => setTimeout(r, 0));
+assert.match(el("a-follow-msg").textContent, /HTTP 400/);
+assert.doesNotMatch(el("a-follow-msg").textContent, /must not be above/);
+failWith = { http_status: 429, error: "auth_locked", message: "too many failed attempts" };
+el("a-follow-save").listeners.click();
+await new Promise((r) => setTimeout(r, 0));
+assert.match(el("a-follow-msg").textContent, /too many failed attempts/);
+failWith = new TypeError("Failed to fetch");
+el("a-follow-save").listeners.click();
+await new Promise((r) => setTimeout(r, 0));
+assert.match(el("a-follow-msg").textContent, /Failed to fetch/);
+
 // 6. Wiring: the capability, the markup and syncControls.
 assert.match(html, /followRange\s*=\s*Array\.isArray\(i\.capabilities\)\s*&&\s*i\.capabilities\.indexOf\('auto_follow_range'\)\s*>=\s*0/);
 for (const id of ["a-follow-warn", "a-follow-group", "a-follow-min", "a-follow-max", "a-follow-above", "a-follow-save", "a-follow-text", "a-follow-msg"])
