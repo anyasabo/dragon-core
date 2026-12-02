@@ -97,6 +97,8 @@ available.
 
 Some capabilities change a screen. With `timed_power_on`, the Manual screen shows a "Stop after" control (1–24 h, default 12) and sends `power_on` with `hours`. Such a run has no lease, so the page sends no heartbeat. The Manual screen shows the time left from `power_on.remaining_seconds`. Without the capability, the page uses the lease run and its heartbeat.
 
+With `auto_follow_range`, the AUTO screen shows "AUTO settings" for the follow range of a printer chamber target. The form posts `follow_min`, `follow_max` and `follow_above` to `/settings`. If the printer target is out of the range, the AUTO screen also shows a warning from `target.follow`.
+
 Although route handlers stay product-local, the shared client owns the browser side
 of the Dragon API v2 wire contract. A consumer must provide `/api/v2/info`,
 `/api/v2/state` and the command/settings routes used by its selected surface. SSE at
