@@ -31,6 +31,18 @@ static inline bool dc_prusa_status_sample_fresh(int64_t now_us, int64_t sample_u
     return age_us <= DC_PRUSA_STATUS_STALE_US;
 }
 
+// Clear the values that a consumer can follow when the poller leaves ONLINE, so a
+// stale target never keeps the chamber heating. The caller holds the lock and
+// resets its own material timestamp.
+static inline void dc_prusa_status_clear_follow(dc_prusa_status_t *status)
+{
+    if (!status) return;
+    status->bed_target = 0.0f;
+    status->chamber_temp = NAN;
+    status->chamber_target = NAN;
+    status->material[0] = '\0';
+}
+
 // Derive the public snapshot from the last complete sample. This is deliberately
 // pure: the cached poller state is untouched, while every caller gets the same
 // fail-cold values if the poll task stops refreshing an apparently-online source.
@@ -57,6 +69,8 @@ static inline void dc_prusa_status_apply_freshness(dc_prusa_status_t *status,
         status->online = false;
         status->bed_temp = NAN;
         status->bed_target = 0.0f;
+        status->chamber_temp = NAN;
+        status->chamber_target = NAN;
         status->printer_state[0] = '\0';
         status->material[0] = '\0';
     }

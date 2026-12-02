@@ -72,8 +72,10 @@ static void expect_snapshot(const char *name,
     dc_prusa_status_apply_freshness(&status, now_us, sample_us);
     int values_ok = want_values
         ? isfinite(status.bed_temp) && status.bed_target == 70.0f &&
+          status.chamber_temp == 41.5f && status.chamber_target == 55.0f &&
           strcmp(status.printer_state, "PRINTING") == 0
         : isnan(status.bed_temp) && status.bed_target == 0.0f &&
+          isnan(status.chamber_temp) && isnan(status.chamber_target) &&
           status.printer_state[0] == '\0';
     int ok = status.state == want_state &&
              status.online == (bool)want_online &&
@@ -92,9 +94,23 @@ static dc_prusa_status_t populated(dc_prusa_state_t state, bool online)
         .online = online,
         .bed_temp = 56.0f,
         .bed_target = 70.0f,
+        .chamber_temp = 41.5f,
+        .chamber_target = 55.0f,
     };
     strcpy(status.printer_state, "PRINTING");
     return status;
+}
+
+// The poller leaves ONLINE (offline, auth failure, disabled): no follow values stay.
+static void expect_not_online(const char *name, dc_prusa_status_t status)
+{
+    dc_prusa_status_clear_follow(&status);
+    int ok = status.bed_target == 0.0f && status.material[0] == '\0' &&
+             isnan(status.chamber_temp) && isnan(status.chamber_target);
+    if (!ok) fails++;
+    printf("[%s] not online %-12s bed_target=%g chamber=%g target=%g material=\"%s\"\n",
+           ok ? "PASS" : "FAIL", name, (double)status.bed_target,
+           (double)status.chamber_temp, (double)status.chamber_target, status.material);
 }
 
 int main(void)
@@ -138,6 +154,29 @@ int main(void)
     expect_snapshot("clock rollback", populated(DC_PRUSA_ONLINE, true),
                     999999LL, 1000000LL,
                     DC_PRUSA_ONLINE, 1, 1, 0);
+
+    // A stale snapshot with no chamber reading on stock firmware stays NaN.
+    {
+        dc_prusa_status_t stock = populated(DC_PRUSA_ONLINE, true);
+        stock.chamber_temp = NAN;
+        stock.chamber_target = NAN;
+        dc_prusa_status_apply_freshness(&stock, 2000000LL, 1000000LL);
+        int ok = isnan(stock.chamber_temp) && isnan(stock.chamber_target) &&
+                 stock.bed_target == 70.0f;
+        if (!ok) fails++;
+        printf("[%s] snapshot stock fresh   chamber=%g target=%g\n", ok ? "PASS" : "FAIL",
+               (double)stock.chamber_temp, (double)stock.chamber_target);
+    }
+
+    // Offline path (set_state): clear the follow values, as for the bed target.
+    {
+        dc_prusa_status_t s = populated(DC_PRUSA_ONLINE, true);
+        strcpy(s.material, "PETG");
+        expect_not_online("printing", s);
+        dc_prusa_status_t zero = populated(DC_PRUSA_ONLINE, true);
+        zero.chamber_target = 0.0f;
+        expect_not_online("target 0", zero);
+    }
 
     // Material expires independently, even while the status remains fresh.
     expect_material("fresh keeps", 2000000LL, 1900000LL, 1000000LL, "PETG");
