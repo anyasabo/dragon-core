@@ -805,15 +805,15 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
         <p id="a-desc"><strong>Automatic mode:</strong> while a print runs, the chamber follows the loaded filament's profile — set the per-filament targets in <strong>Filament Zones</strong> on the dashboard. With no print, or a filament that has no zone set, the chamber stays idle. Requires a connected printer (PrusaLink, Klipper, or Bambu).</p>
         <div class="ctl-group" hidden>
           <div class="ctl-head">
-            <span class="form-label">Chamber target</span>
+            <span class="form-label" id="a-target-label">Preheat target</span>
             <span class="ctl-hint" data-maxhint>30–70 °C</span>
           </div>
           <div class="touch-adjust">
-            <button class="btn step-btn" type="button" data-step="autoT,-1" aria-label="Decrease chamber target"><svg class="icon"><use href="#i-minus"/></svg></button>
+            <button class="btn step-btn" type="button" data-step="autoT,-1" aria-label="Decrease target"><svg class="icon"><use href="#i-minus"/></svg></button>
             <output class="touch-value" id="a-value">50 <span>°C</span></output>
-            <button class="btn step-btn" type="button" data-step="autoT,1" aria-label="Increase chamber target"><svg class="icon"><use href="#i-plus"/></svg></button>
+            <button class="btn step-btn" type="button" data-step="autoT,1" aria-label="Increase target"><svg class="icon"><use href="#i-plus"/></svg></button>
           </div>
-          <input class="form-range" id="a-range" type="range" min="30" max="70" step="1" value="50" aria-label="Chamber target">
+          <input class="form-range" id="a-range" type="range" min="30" max="70" step="1" value="50" aria-label="Preheat target">
         </div>
         <div class="ctl-group" hidden>
           <div class="ctl-head">
@@ -830,7 +830,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
         <div class="mode-status" id="a-status"></div>
         <div class="mode-footer">
           <label><input type="checkbox" id="a-follow-bed"> Follow the bed for preheat</label>
-          <small id="a-follow-bed-note" class="form-text">Uses the chamber target shown above until the printer reports a filament zone.</small>
+          <small id="a-follow-bed-note" class="form-text">Uses the preheat target shown above until the printer reports a filament zone.</small>
           <div class="mode-action"><button class="btn btn-primary btn-block" type="button" id="a-action"><svg class="icon"><use href="#i-refresh"/></svg> <span>Follow filament profile</span></button></div>
           <div class="mode-feedback" id="a-msg" role="status" aria-live="polite"></div>
         </div>
@@ -2791,6 +2791,11 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var bedFollow = isBedFollow(s);
     var followBed = $('a-follow-bed').checked;
     var tgtGrp = document.getElementById('a-range').closest('.ctl-group');
+    // The slider is target.requested_c. A bed-follow source heats to it; a
+    // filament-aware source uses it only for the bed preheat.
+    var tgtName = bedFollow ? 'Chamber target' : 'Preheat target';
+    $('a-target-label').textContent = tgtName;
+    $('a-range').setAttribute('aria-label', tgtName);
     var bedGrp = document.getElementById('a-bed-range').closest('.ctl-group');
     if(tgtGrp) tgtGrp.hidden = !bedFollow && !followBed;
     if(bedGrp) bedGrp.hidden = !bedFollow;
@@ -2799,11 +2804,11 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var followBedNote = $('a-follow-bed-note');
     if(followBedNote) followBedNote.textContent = armed
       ? 'Turn AUTO off to change this option.'
-      : 'Uses the chamber target shown above until the printer reports a filament zone.';
+      : 'Uses the preheat target shown above until the printer reports a filament zone.';
     var desc = document.getElementById('a-desc');
     if(desc) desc.innerHTML = bedFollow
       ? '<strong>Automatic mode:</strong> the chamber follows the printer’s bed — while a print runs it heats to the <strong>Chamber target</strong> once the bed setpoint reaches the <strong>Bed threshold</strong> below. Your printer reports no filament type, so set the bed→chamber rule here.'
-      : '<strong>Automatic mode:</strong> while a print runs, the chamber follows the loaded filament’s profile — set the per-filament targets in <strong>Filament Zones</strong> on the dashboard. With <strong>Follow the bed for preheat</strong> enabled, it uses the chamber target above until a filament zone is reported. With no print, or without preheat and a matching zone, the chamber stays idle. Requires a connected printer.';
+      : '<strong>Automatic mode:</strong> while a print runs, the chamber follows the loaded filament’s profile — set the per-filament targets in <strong>Filament Zones</strong> on the dashboard. With <strong>Follow the bed for preheat</strong> enabled, it uses the <strong>Preheat target</strong> above until a filament zone is reported. With no print, or without preheat and a matching zone, the chamber stays idle. Requires a connected printer.';
     var actBtn = $('a-action');
     // The dragonbreath-klipper extension is itself an active chamber controller, so
     // AUTO can't run alongside it. Make that visible: block arming and say why. If
@@ -2824,7 +2829,6 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(actBtn) actBtn.disabled = false;
     setAction('a-action', armed?'Disengage':(bedFollow?'Follow the printer bed':(followBed?'Preheat from bed, then follow filament':'Follow filament profile')),
               armed?'#i-square':'#i-refresh', armed);
-    var mat = s.environment.material;
     var tgt = Math.round(s.target.effective_c);
     if(s.environment.control_source==='klipper' && !s.environment.moonraker_connected)
       setStatus('a-status', 'Moonraker not connected — AUTO needs a printer link.', 'is-warn');
@@ -2833,11 +2837,27 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
       else if(armed) setStatus('a-status', 'Armed — waiting for the printer bed to reach the threshold.', 'is-live');
       else setStatus('a-status', 'Not armed.');
     }
-    else if(eng) setStatus('a-status', followBed
-      ? 'Engaged — chamber target is '+tgt+' °C.'
-      : 'Engaged — heating to '+(mat?mat+' ':'')+'profile ('+tgt+' °C).', 'is-live');
+    else if(eng) setStatus('a-status', 'Engaged — chamber target is '+tgt+' °C, from '+autoTargetSource(s)+'.', 'is-live');
     else if(armed) setStatus('a-status', 'Armed — chamber heat is currently off.', 'is-live');
     else setStatus('a-status', 'Not armed.');
+  }
+  /* Where target.effective_c of an engaged AUTO comes from, as text. The state has
+     no field for it, so infer it as pb_policy selects the target: a matched
+     filament zone wins, else the bed preheat uses target.requested_c. A filament
+     with no matched zone also falls back to the preheat. If the two values are
+     the same, the state cannot tell them apart, so the text names both.
+     To add a source (for example the printer chamber target), add its check
+     first and return its text. */
+  function autoTargetSource(s){
+    var env = s.environment || {};
+    var followBed = !!(s.params && s.params.auto_follow_bed);
+    var fila = env.control_source==='bambu' ? (env.bambu_printing ? env.bambu_filament : null)
+                                            : (env.material || null);
+    var zone = fila ? 'the '+fila+' filament zone' : 'the filament zone';
+    if(!followBed) return zone;
+    if(!fila) return 'bed preheat';
+    if(Math.round(s.target.effective_c)!==Math.round(s.target.requested_c)) return zone;
+    return zone+' or bed preheat (same value)';
   }
   function renderDry(s){
     var active = s.drying.active;
