@@ -86,6 +86,28 @@ context.checkLease(context.last, context.last);
 assert.equal(beats().length, 0, "no heartbeat for a timed run");
 assert.ok(el("db-lease-warn").hidden, "a timed run is not a lost lease");
 
+// 2b. This tab has a lease run. Another client replaces it with a timed run.
+//     The lease of this tab is gone, but the new run has a deadline and no
+//     lease, so it does not stop with a fault: no warning.
+context.timedPowerOn = false;
+reply = respond(200, { ok: true, lease_id: "L9" });
+context.powerOn(55);
+await settle();
+assert.equal(context.lease, "L9");
+context.last = run({ active: false }, 12 * 3600);
+context.checkLease(run({ active: true, owner: "web-me" }, 0), context.last);
+assert.equal(context.lease, null);
+assert.ok(el("db-lease-warn").hidden, "a timed run of another client is not a lost lease");
+// The same loss in a lease run (no deadline) still warns.
+reply = respond(200, { ok: true, lease_id: "L10" });
+context.powerOn(55);
+await settle();
+context.last = run({ active: false }, 0);
+context.checkLease(run({ active: true, owner: "web-me" }, 0), context.last);
+assert.equal(el("db-lease-warn").hidden, false, "a lost lease with no deadline warns");
+el("db-lease-warn").hidden = true;
+context.timedPowerOn = true;
+
 // 3. The Manual tab shows the time left of a run with a deadline.
 context.renderManual(run({ active: false }, 11 * 3600 + 5 * 60));
 assert.match(el("m-status").textContent, /Heating to 55 °C/);
