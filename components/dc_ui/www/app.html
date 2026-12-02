@@ -828,6 +828,20 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
           <input class="form-range" id="a-bed-range" type="range" min="40" max="120" step="1" value="100" aria-label="Bed threshold">
         </div>
         <div class="mode-status" id="a-status"></div>
+        <div class="mode-status is-warn" id="a-follow-warn" role="alert" hidden></div>
+        <!-- Shown only if the device advertises auto_follow_range. -->
+        <div class="ctl-group" id="a-follow-group" hidden>
+          <div class="ctl-head">
+            <span class="form-label">AUTO settings</span>
+            <span class="ctl-hint">printer chamber target</span>
+          </div>
+          <small class="form-text" id="a-follow-text">Follow the printer’s chamber target when it is between 40 and 70 °C.</small>
+          <label>Minimum <input class="form-control" type="number" id="a-follow-min" min="30" max="70" step="1" value="40"> °C</label>
+          <label>Maximum <input class="form-control" type="number" id="a-follow-max" min="30" max="70" step="1" value="70"> °C</label>
+          <label>Above the maximum <select class="form-control" id="a-follow-above"><option value="clamp">Heat to the maximum</option><option value="ignore">Do not heat</option></select></label>
+          <button class="btn btn-sm" type="button" id="a-follow-save">Save</button>
+          <div class="mode-feedback" id="a-follow-msg" role="status" aria-live="polite"></div>
+        </div>
         <div class="mode-footer">
           <label><input type="checkbox" id="a-follow-bed"> Follow the bed for preheat</label>
           <small id="a-follow-bed-note" class="form-text">Uses the preheat target shown above until the printer reports a filament zone.</small>
@@ -1799,6 +1813,8 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var name=ui.display_name||i.display_name||(title&&title.textContent)||document.title;
     document.title=name;
     u('dc-product-title', name);
+    followRange = Array.isArray(i.capabilities) && i.capabilities.indexOf('auto_follow_range')>=0;
+    if(last) renderAutoFollow(last);
     if(!Array.isArray(i.capabilities)) return;
     var caps={};
     i.capabilities.forEach(function(c){ caps[c]=true; });
@@ -2867,6 +2883,39 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(Math.round(s.target.effective_c)!==Math.round(s.target.requested_c)) return zone;
     return zone+' or bed preheat (same value)';
   }
+  /* ---- Follow range of a printer chamber target (state target.follow, params
+     follow_min_c / follow_max_c / follow_above_max, POST /settings). ---- */
+  var followRange = false;   // the device advertises auto_follow_range
+  function followWarnText(s){
+    var f = s.target && s.target.follow;
+    if(!f) return '';
+    var p = s.params || {}, req = Math.round(f.requested_c);
+    var max = Math.round(Math.min(Number(p.follow_max_c), Number(s.target.maximum_c) || Infinity));
+    if(f.status==='below_min')
+      return 'Printer asks for '+req+' °C; below the '+p.follow_min_c+' °C minimum, so no heat.';
+    if(f.status==='above_max_clamped')
+      return 'Printer asks for '+req+' °C; heating to the '+Math.round(f.applied_c)+' °C maximum.';
+    if(f.status==='above_max_ignored')
+      return 'Printer asks for '+req+' °C; above the '+max+' °C maximum, so no heat.';
+    return '';
+  }
+  function followText(){
+    $('a-follow-text').textContent = 'Follow the printer’s chamber target when it is between '
+      +$('a-follow-min').value+' and '+$('a-follow-max').value+' °C.';
+  }
+  function renderAutoFollow(s){
+    var w = followWarnText(s);
+    $('a-follow-warn').textContent = w;
+    $('a-follow-warn').hidden = !w;
+    $('a-follow-group').hidden = !followRange;
+    var p = s.params || {};
+    if(!touched.follow && p.follow_min_c!=null){
+      $('a-follow-min').value = String(p.follow_min_c);
+      $('a-follow-max').value = String(p.follow_max_c);
+      $('a-follow-above').value = p.follow_above_max==='ignore' ? 'ignore' : 'clamp';
+    }
+    followText();
+  }
   function renderDry(s){
     var active = s.drying.active;
     setAction('d-action', active?'Stop drying':'Start drying', active?'#i-square':'#i-play', active);
@@ -2890,7 +2939,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     /* Keep any touched target within the (possibly lowered) live ceiling. */
     ['man','autoT','dryT'].forEach(function(k){ renderField(k); setField(k, fields[k].val); });
 
-    renderManual(s); renderAuto(s); renderDry(s);
+    renderManual(s); renderAuto(s); renderAutoFollow(s); renderDry(s);
   }
 
   /* Command feedback line under each screen's primary action. */
@@ -2935,6 +2984,22 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(last && last.mode==='auto'){ runCmd('a-msg', command('off', {})); }
     else runCmd('a-msg', command('auto', {target_c:fields.autoT.val, bed_threshold_c:fields.autoB.val, follow_bed:$('a-follow-bed').checked}).then(function(){ touched.autoT=0; touched.autoB=0; touched.followBed=0; }));
   });
+  $('a-follow-save').addEventListener('click', function(){
+    var mn = $('a-follow-min').value, mx = $('a-follow-max').value;
+    var ok = /^[0-9]{1,3}$/.test(mn) && /^[0-9]{1,3}$/.test(mx);
+    if(!ok || Number(mn) < 30 || Number(mn) > Number(mx)){
+      flash('a-follow-msg', 'Use whole °C with 30 ≤ minimum ≤ maximum.', 'is-error');
+      return;
+    }
+    flash('a-follow-msg', 'Saving…');
+    request('/settings?follow_min='+mn+'&follow_max='+mx+'&follow_above='+$('a-follow-above').value, {})
+      .then(function(){ touched.follow=0; flash('a-follow-msg', 'Saved.', 'is-ok'); })
+      .catch(function(){ flash('a-follow-msg', 'Rejected: the maximum must not be above the max setting.', 'is-error'); });
+  });
+  ['a-follow-min','a-follow-max','a-follow-above'].forEach(function(id){
+    $(id).addEventListener('input', function(){ touched.follow=1; followText(); });
+  });
+  /* ---- end follow range */
   $('a-follow-bed').addEventListener('change', function(){
     touched.followBed=1;
     if(last) renderAuto(last);

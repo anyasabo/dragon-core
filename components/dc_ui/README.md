@@ -95,6 +95,8 @@ DragonBreath API v2 implementations. Schema `1` is the current family descriptor
 an unknown schema is ignored so the static product identity and complete UI remain
 available.
 
+With `auto_follow_range`, the AUTO screen shows "AUTO settings" for the follow range of a printer chamber target. The form posts `follow_min`, `follow_max` and `follow_above` to `/settings`. If the printer target is out of the range, the AUTO screen also shows a warning from `target.follow`.
+
 Although route handlers stay product-local, the shared client owns the browser side
 of the Dragon API v2 wire contract. A consumer must provide `/api/v2/info`,
 `/api/v2/state` and the command/settings routes used by its selected surface. SSE at
