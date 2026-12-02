@@ -2634,7 +2634,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   }
   function powerOn(t){
     lease=null;
-    command('power_on', powerOnArgs(t)).then(function(r){ takeLease(r.lease_id); }).catch(function(){ lease=null; });
+    command('power_on', powerOnArgs(t)).then(function(r){ takeLease(r.lease_id, r); }).catch(function(){ lease=null; });
   }
   function setOff(){
     lease=null;
@@ -2645,23 +2645,37 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   }
 
   /* ---- Manual heat lease. The device ends a POWER_ON run with a latched fault
-     ("Web controller lease expired") if nobody renews its 5 min lease. So this tab
+     ("Web controller lease expired") if nobody renews its lease. So this tab
      keeps the lease that it received until the device says that the lease is gone:
      HTTP 409 stale_lease, or a state where the lease is not active or has another
      owner. A network error (for example a connection reset) or a 5xx keeps the
      lease, and the next tick tries again.
-     Period: 15 s gives about 20 tries in one lease. A hidden tab throttles timers
+     The lease lasts the comms_ms setting of the device (10 s to 5 min, default
+     5 min). The page learns it from the power_on response, the heartbeat response
+     and config.comms_ms of each state. Period: a third of the lease, at most 15 s,
+     so a 10 s lease gets 3 tries and a 5 min lease about 20. A hidden tab throttles timers
      (Chrome: one wake-up each minute after 5 min hidden, see
      https://developer.chrome.com/blog/timer-throttling-in-chrome-88), so
      maybeHeartbeat() also runs on each SSE snapshot (2 s telemetry), which a
      browser does not throttle, and a heartbeat goes out when the tab is visible
      again. ---- */
-  var LEASE_BEAT_MS = 15000, lastBeat = 0;
+  var LEASE_BEAT_MAX_MS = 15000, LEASE_BEAT_MIN_MS = 2000;
+  var leaseTtlMs = 300000, lastBeat = 0;
+  function noteLeaseTtl(ms){ if(isFinite(ms) && ms>0) leaseTtlMs = ms; }
+  function leaseBeatMs(){
+    return Math.max(LEASE_BEAT_MIN_MS, Math.min(LEASE_BEAT_MAX_MS, Math.floor(leaseTtlMs/3)));
+  }
+  function leaseTtlText(){
+    return leaseTtlMs>=60000 ? Math.ceil(leaseTtlMs/60000)+' min' : Math.ceil(leaseTtlMs/1000)+' s';
+  }
   function leaseWarn(msg){
     $('db-lease-warn-text').textContent = msg || '';
     $('db-lease-warn').hidden = !msg;
   }
-  function takeLease(id){
+  /* r: the power_on response. Its state has the new lease with its full time. */
+  function takeLease(id, r){
+    var l = r && r.state && r.state.control && r.state.control.lease;
+    if(l) noteLeaseTtl(l.expires_in_ms);
     lease = id || null;
     lastBeat = Date.now();
     if(lease) leaseWarn('');
@@ -2672,10 +2686,11 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     lease = null;
     var l = (s && s.control && s.control.lease) || {};
     if(s && s.mode==='power_on' && !(l.active && l.owner!==actor))
-      leaseWarn('This tab lost its Manual heat lease. If no controller renews it, the device stops with a fault in 5 min or less. Press Stop to end the run now.');
+      leaseWarn('This tab lost its Manual heat lease. If no controller renews it, the device stops with a fault in '+leaseTtlText()+' or less. Press Stop to end the run now.');
   }
   /* Called by apply() for each accepted snapshot. */
   function checkLease(prev, s){
+    if(s.config) noteLeaseTtl(s.config.comms_ms);
     var l = (s.control && s.control.lease) || {};
     if(lease && (!l.active || l.owner!==actor)) loseLease(s);
     if(s.safety.fault_latched && prev && !prev.safety.fault_latched)
@@ -2687,12 +2702,14 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     if(!lease || !last || last.mode!=='power_on') return;
     var id = lease;
     lastBeat = Date.now();
-    request('/api/v2/heartbeat', {api_version:2, lease_id:id}).catch(function(j){
+    request('/api/v2/heartbeat', {api_version:2, lease_id:id}).then(function(j){
+      noteLeaseTtl(j && j.expires_in_ms);
+    }).catch(function(j){
       if(lease===id && j && j.http_status===409 && j.error==='stale_lease') loseLease(last);
     });
   }
   function maybeHeartbeat(){
-    if(Date.now()-lastBeat >= LEASE_BEAT_MS) heartbeat();
+    if(Date.now()-lastBeat >= leaseBeatMs()) heartbeat();
   }
 
   /* ---- Live data: initial GET /state, then SSE, with a serialized poll fallback. ---- */
@@ -3017,7 +3034,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   $('m-start').addEventListener('click', function(){
     if(!manualStartAllowed(last)) return;
     lease=null;
-    runCmd('m-msg', command('power_on', powerOnArgs(fields.man.val)).then(function(r){ takeLease(r.lease_id); touched.man=0; }));
+    runCmd('m-msg', command('power_on', powerOnArgs(fields.man.val)).then(function(r){ takeLease(r.lease_id, r); touched.man=0; }));
   });
   $('a-action').addEventListener('click', function(){
     if(last && last.mode==='auto'){ runCmd('a-msg', command('off', {})); }
@@ -3451,8 +3468,9 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     .then(function(s){ if(s) apply(s); })
     .catch(function(){})
     .finally(events);
-  /* Tick faster than LEASE_BEAT_MS, so timer jitter cannot skip a whole period. */
-  setInterval(maybeHeartbeat, 5000);
+  /* Tick faster than the shortest period (LEASE_BEAT_MIN_MS), so timer jitter
+     cannot skip a whole period. maybeHeartbeat() is cheap when nothing is due. */
+  setInterval(maybeHeartbeat, 1000);
   document.addEventListener('visibilitychange', function(){
     if(document.visibilityState==='visible') heartbeat();
   });

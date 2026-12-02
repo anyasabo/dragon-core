@@ -102,7 +102,7 @@ for (const [status, error] of [[409, "revision_conflict"], [403, "auth_failed"],
 // 3. The heartbeat period is short enough for several tries in one 5 min lease,
 //    and a heartbeat goes out on each state snapshot (SSE is not timer-throttled)
 //    when the period has passed.
-const period = Number(html.match(/var LEASE_BEAT_MS\s*=\s*(\d+)/)?.[1]);
+let period = context.leaseBeatMs();
 assert.ok(period > 0 && period <= 20000, `heartbeat period ${period} ms`);
 posts.length = 0;
 context.heartbeat();
@@ -115,6 +115,38 @@ clock += 1;
 context.maybeHeartbeat();
 await settle();
 assert.equal(beats().length, 2, "heartbeat when the period has passed");
+
+// 3b. The lease lasts the comms_ms setting of the device (10 s to 5 min). The
+//     page takes it from the power_on response, the heartbeat response and
+//     config.comms_ms of each state. A third of it gives at least 3 tries.
+reply = respond(200, { ok: true, lease_id: "LT", state: { control: { lease: { active: true, expires_in_ms: 10000 } } } });
+context.powerOn(55);
+await settle();
+assert.equal(context.lease, "LT");
+period = context.leaseBeatMs();
+assert.ok(period <= 10000 / 3 && period >= 2000, `10 s lease: period ${period} ms`);
+posts.length = 0;
+context.last = heating();
+context.heartbeat();
+await settle();
+clock += period - 1;
+context.maybeHeartbeat();
+assert.equal(beats().length, 1, "10 s lease: no heartbeat inside the period");
+clock += 1;
+reply = respond(200, { ok: true, expires_in_ms: 10000 });
+context.maybeHeartbeat();
+await settle();
+assert.equal(beats().length, 2, "10 s lease: heartbeat after a third of the lease");
+// The warning names the real lease time.
+reply = respond(409, { ok: false, error: "stale_lease" });
+context.heartbeat();
+await settle();
+assert.match(warning(), /fault in 10 s or less/);
+assert.doesNotMatch(warning(), /5 min/);
+// A state with config.comms_ms of 5 min: the period goes back to its maximum.
+context.checkLease(heating(), Object.assign(heating(), { config: { comms_ms: 300000 } }));
+assert.equal(context.leaseBeatMs(), 15000);
+await start("L1");
 
 // 4. HTTP 409 stale_lease drops the lease. The run continues on the device with
 //    no live lease, so the page shows a warning.
@@ -170,7 +202,9 @@ assert.equal(warning(), "", "a fault that stays latched is not a new trip");
 // 10. Wiring in the page: a heartbeat at once when the tab becomes visible, the
 //     interval timer, the lease check in apply(), and the warning element.
 assert.match(html, /addEventListener\('visibilitychange', function\(\)\{\s*if\(document\.visibilityState==='visible'\) heartbeat\(\);/);
-assert.match(html, /setInterval\(maybeHeartbeat, /);
+assert.match(html, /setInterval\(maybeHeartbeat, 1000\)/);
+// Both Start paths give the power_on response to takeLease(), for the lease time.
+assert.equal((html.match(/takeLease\(r\.lease_id, r\)/g) || []).length, 2, "Start and presets pass the response");
 assert.ok(!/setInterval\(heartbeat, 30000\)/.test(html), "old 30 s interval removed");
 assert.match(html, /checkLease\(prev, s\);/);
 assert.match(html, /id="db-lease-warn"[^>]*role="alert"[^>]*hidden/);
