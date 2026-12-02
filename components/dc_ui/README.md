@@ -95,6 +95,8 @@ DragonBreath API v2 implementations. Schema `1` is the current family descriptor
 an unknown schema is ignored so the static product identity and complete UI remain
 available.
 
+Some capabilities change a screen. With `timed_power_on`, the Manual screen shows a "Stop after" control (1–24 h, default 12) and sends `power_on` with `hours`. Such a run has no lease, so the page sends no heartbeat. The Manual screen shows the time left from `power_on.remaining_seconds`. Without the capability, the page uses the lease run and its heartbeat.
+
 Although route handlers stay product-local, the shared client owns the browser side
 of the Dragon API v2 wire contract. A consumer must provide `/api/v2/info`,
 `/api/v2/state` and the command/settings routes used by its selected surface. SSE at

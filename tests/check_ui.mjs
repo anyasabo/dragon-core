@@ -2,6 +2,7 @@ import fs from "node:fs";
 import "./check_ui_manual_stop.mjs";
 import "./check_ui_dragonpwr.mjs";
 import "./check_ui_lease_heartbeat.mjs";
+import "./check_ui_timed_manual.mjs";
 
 // The family dashboard/control UI is an embedded SPA, not a C string.
 const html = fs.readFileSync(

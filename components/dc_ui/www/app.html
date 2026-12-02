@@ -779,7 +779,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
 
       <!-- Manual: power_on at a chosen chamber target. -->
       <section class="page-only mode-controls" data-page-content="manual" data-capability="power_on">
-        <p><strong>Manual heat:</strong> set a chamber target and heat directly until you stop it.</p>
+        <p id="m-desc"><strong>Manual heat:</strong> set a chamber target and heat directly. Keep this page open while it heats.</p>
         <div class="ctl-group">
           <div class="ctl-head">
             <span class="form-label">Target temperature</span>
@@ -797,6 +797,19 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
           <button class="btn btn-sm" type="button" data-preset="man,50">50 °C</button>
           <button class="btn btn-sm" type="button" data-preset="man,60">60 °C</button>
           <button class="btn btn-sm" type="button" data-preset="man,70">70 °C</button>
+        </div>
+        <!-- Shown only if the device advertises timed_power_on. -->
+        <div class="ctl-group" id="m-hours-group" hidden>
+          <div class="ctl-head">
+            <span class="form-label">Stop after</span>
+            <span class="ctl-hint">1–24 hours</span>
+          </div>
+          <div class="touch-adjust">
+            <button class="btn step-btn" type="button" data-step="manH,-1" aria-label="Decrease hours"><svg class="icon"><use href="#i-minus"/></svg></button>
+            <output class="touch-value" id="m-hours-value">12 <span>h</span></output>
+            <button class="btn step-btn" type="button" data-step="manH,1" aria-label="Increase hours"><svg class="icon"><use href="#i-plus"/></svg></button>
+          </div>
+          <input class="form-range" id="m-hours-range" type="range" min="1" max="24" step="1" value="12" aria-label="Stop after hours">
         </div>
         <div class="mode-status" id="m-status"></div>
         <div class="mode-footer">
@@ -1807,6 +1820,8 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var name=ui.display_name||i.display_name||(title&&title.textContent)||document.title;
     document.title=name;
     u('dc-product-title', name);
+    timedPowerOn = Array.isArray(i.capabilities) && i.capabilities.indexOf('timed_power_on')>=0;
+    renderManualHours();
     if(!Array.isArray(i.capabilities)) return;
     var caps={};
     i.capabilities.forEach(function(c){ caps[c]=true; });
@@ -2610,9 +2625,16 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     Object.keys(fields||{}).forEach(function(k){ b.command[k]=fields[k]; });
     return request('/api/v2/command', b);
   }
+  /* A device with timed_power_on gets "hours": the run stops at a device deadline
+     and has no lease, so the response has no lease_id and this tab sends no
+     heartbeat. Other devices get the lease run. */
+  var timedPowerOn = false;
+  function powerOnArgs(t){
+    return timedPowerOn ? {target_c:t, hours:fields.manH.val} : {target_c:t};
+  }
   function powerOn(t){
     lease=null;
-    command('power_on', {target_c:t}).then(function(r){ takeLease(r.lease_id); }).catch(function(){ lease=null; });
+    command('power_on', powerOnArgs(t)).then(function(r){ takeLease(r.lease_id); }).catch(function(){ lease=null; });
   }
   function setOff(){
     lease=null;
@@ -2780,23 +2802,26 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
      authoritative snapshot in apply() unless the user has "touched" it since the
      last sync/submit, so a physical or remote change flows through to the screens
      while an in-progress edit is preserved. Bounds mirror the firmware policy:
-     targets 30..maximum_c, bed threshold 40..120, dry hours 1..12. ---------- */
+     targets 30..maximum_c, bed threshold 40..120, dry hours 1..12, manual
+     hours 1..24. ---------- */
   var maxC = 70;                 // runtime target ceiling from state.target.maximum_c
   var prevMode = null;           // clear "touched" on a real mode transition
   var touched = {};
   var fields = {
     man:   { val:50,  vId:'m-value',       rId:'m-range' },
+    manH:  { val:12,  vId:'m-hours-value', rId:'m-hours-range' },
     autoT: { val:50,  vId:'a-value',       rId:'a-range' },
     autoB: { val:100, vId:'a-bed-value',   rId:'a-bed-range' },
     dryT:  { val:60,  vId:'d-value',       rId:'d-range' },
     dryH:  { val:6,   vId:'d-hours-value', rId:'d-hours-range' }
   };
-  function fMin(k){ return k==='autoB' ? 40 : k==='dryH' ? 1 : 30; }
-  function fMax(k){ return k==='autoB' ? 120 : k==='dryH' ? 12 : maxC; }
+  function fMin(k){ return k==='autoB' ? 40 : (k==='dryH' || k==='manH') ? 1 : 30; }
+  function fMax(k){ return k==='autoB' ? 120 : k==='dryH' ? 12 : k==='manH' ? 24 : maxC; }
   function renderField(k){
     var f=fields[k], v=$(f.vId), r=$(f.rId);
     if(v && v.firstChild) v.firstChild.textContent = f.val+' ';
     if(r){ r.min=fMin(k); r.max=fMax(k); r.value=f.val; }
+    if(k==='manH') renderManualHours();   // the Manual text says the limit
   }
   function setField(k, val, byUser){
     if(val==null || !isFinite(val)) return;
@@ -2832,10 +2857,19 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     var run = s.mode==='power_on';
     var blocked = !!(s.safety && (s.safety.inhibited || s.safety.fault_latched));
     $('m-start').disabled = !manualStartAllowed(s);
-    if(run) setStatus('m-status', 'Heating to '+Math.round(s.target.effective_c)+' °C.', 'is-live');
+    var left = s.power_on && s.power_on.remaining_seconds;
+    if(run) setStatus('m-status', 'Heating to '+Math.round(s.target.effective_c)+' °C.'
+      +(left>0 ? ' Stops in '+fmtDur(left)+'.' : ''), 'is-live');
     else if(s.safety && s.safety.fault_latched) setStatus('m-status', 'Heater off — fault latched.', 'is-warn');
     else if(blocked) setStatus('m-status', 'Heating unavailable — safety chain not ready.', 'is-warn');
     else setStatus('m-status', 'Heater is off.');
+  }
+  /* The hours control and the text of the Manual tab follow the capability. */
+  function renderManualHours(){
+    $('m-hours-group').hidden = !timedPowerOn;
+    $('m-desc').innerHTML = timedPowerOn
+      ? '<strong>Manual heat:</strong> set a chamber target and heat directly until you stop it, or for at most '+fields.manH.val+' hours. The run continues when you close this page.'
+      : '<strong>Manual heat:</strong> set a chamber target and heat directly. Keep this page open while it heats.';
   }
   function renderAuto(s){
     var armed = s.mode==='auto', eng = s.environment.auto_engaged;
@@ -2916,7 +2950,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
     /* Keep any touched target within the (possibly lowered) live ceiling. */
     ['man','autoT','dryT'].forEach(function(k){ renderField(k); setField(k, fields[k].val); });
 
-    renderManual(s); renderAuto(s); renderDry(s);
+    renderManual(s); renderManualHours(); renderAuto(s); renderDry(s);
   }
 
   /* Command feedback line under each screen's primary action. */
@@ -2935,7 +2969,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   document.querySelectorAll('[data-step]').forEach(function(b){
     b.addEventListener('click', function(){ var p=b.dataset.step.split(','); setField(p[0], fields[p[0]].val+Number(p[1]), true); });
   });
-  [['man','m-range'],['autoT','a-range'],['autoB','a-bed-range'],['dryT','d-range'],['dryH','d-hours-range']].forEach(function(p){
+  [['man','m-range'],['manH','m-hours-range'],['autoT','a-range'],['autoB','a-bed-range'],['dryT','d-range'],['dryH','d-hours-range']].forEach(function(p){
     var r=$(p[1]); if(r) r.addEventListener('input', function(){ setField(p[0], Number(r.value), true); });
   });
   document.querySelectorAll('[data-preset]').forEach(function(b){
@@ -2955,7 +2989,7 @@ svg.icon{ width: 20px; height: 20px; fill: none; stroke: currentColor;
   $('m-start').addEventListener('click', function(){
     if(!manualStartAllowed(last)) return;
     lease=null;
-    runCmd('m-msg', command('power_on', {target_c:fields.man.val}).then(function(r){ takeLease(r.lease_id); touched.man=0; }));
+    runCmd('m-msg', command('power_on', powerOnArgs(fields.man.val)).then(function(r){ takeLease(r.lease_id); touched.man=0; }));
   });
   $('a-action').addEventListener('click', function(){
     if(last && last.mode==='auto'){ runCmd('a-msg', command('off', {})); }
