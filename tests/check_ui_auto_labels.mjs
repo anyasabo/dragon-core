@@ -42,14 +42,15 @@ const context = {
 vm.runInNewContext(code, context, { filename: "dc_ui-auto.js" });
 
 function state({ source = "prusa", filament = true, engaged = true, requested = 60,
-                 effective = 60, material, bambuFilament }) {
+                 effective = 60, material, bambuFilament, targetSource }) {
   const environment = { control_source: source, source_has_filament: filament,
                         auto_engaged: engaged, moonraker_connected: true,
                         klipper_helper_present: false };
   if (material) environment.material = material;
   if (bambuFilament) { environment.bambu_printing = true; environment.bambu_filament = bambuFilament; }
-  return { mode: "auto", environment, params: {},
-           target: { requested_c: requested, effective_c: effective } };
+  const target = { requested_c: requested, effective_c: effective };
+  if (targetSource) target.source = targetSource;
+  return { mode: "auto", environment, params: {}, target };
 }
 // The status reads the armed option from the state (params.auto_follow_bed).
 function render(s, followBed) {
@@ -99,6 +100,27 @@ assert.ok(autoPage.includes('id="a-target-label"'), "slider label needs an id");
 assert.ok(!/chamber target (shown )?above/i.test(section("  function renderAuto(s){", "  function renderDry(s){")),
           "renderAuto texts must say preheat target");
 assert.ok(!/chamber target (shown )?above/i.test(autoPage), "AUTO page texts must say preheat target");
+
+// Firmware that reports target.source: the page uses it and does not guess.
+// The printer's own chamber target (PrusaLink target_chamber) replaces the zone.
+r = render(state({ requested: 60, effective: 50, material: "ASA", targetSource: "printer_chamber" }), true);
+assert.match(r.status, /50 °C/);
+assert.match(r.status, /printer’s chamber target/);
+assert.doesNotMatch(r.status, /zone|preheat/);
+// Printer target 0: AUTO is armed and waits for the printer.
+r = render(state({ engaged: false, requested: 60, effective: 0, material: "ASA",
+                   targetSource: "printer_chamber" }), true);
+assert.match(r.status, /^Armed/);
+assert.match(r.status, /printer has no chamber target/);
+// Equal values: target.source tells the two sources apart.
+r = render(state({ requested: 55, effective: 55, material: "PETG", targetSource: "bed_preheat" }), true);
+assert.match(r.status, /from bed preheat\.$/);
+r = render(state({ requested: 55, effective: 55, material: "PETG", targetSource: "filament_zone" }), true);
+assert.match(r.status, /PETG filament zone\.$/);
+assert.doesNotMatch(r.status, /preheat/);
+// With a printer chamber target, the description names the printer, not the zones.
+render(state({ requested: 60, effective: 50, targetSource: "printer_chamber" }), false);
+assert.match(el("a-desc").innerHTML, /printer sends its own chamber target/);
 
 // The hook for more target sources is one function.
 assert.ok(html.includes("function autoTargetSource(s){"), "missing autoTargetSource()");
