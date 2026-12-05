@@ -155,7 +155,7 @@ These items do not change the behavior of the page. They make each later change 
 
 ## Phase 2: correct state and safety
 
-We own the firmware and the page. If the API does not fit what the page needs, change the API. Do not make the page guess. Change the firmware, `docs/api-v2.md`, the contract check and the page in the same item. Keep the `/metrics` names stable, because the Grafana dashboards read them.
+We own the firmware and the page. If the API does not fit what the page needs, change the API. Do not make the page guess. Change the firmware, `docs/api-v2.md`, the contract check and the page in the same item. We also own the metrics and the Grafana dashboards. If a metric name or label does not make sense, change it, and change the dashboard (`~/dotfiles/homeserver/files/monitoring/dashboards/dragonbreath.json`) at the same time.
 
 ### S1. Firmware: action, reason and printer state in `/api/v2/state`
 

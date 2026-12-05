@@ -22,6 +22,7 @@ The web UI is the control page of a chamber heater inside a 3D printer enclosure
   - the **reason** for no heat
 - A button label tells exactly what the button does ("Arm AUTO", "Turn off"). An action keeps one name everywhere. An error message tells what went wrong and how to fix it.
 - We own the firmware and the page. If the API does not fit what the page needs, change the API in the DragonBreath fork. Do not make the page guess.
+- The API is also for integrations: a Prusa Connect Local module, Home Assistant, and other printer managers. Design it for a client that is not this page: machine codes, not English sentences, and a written contract.
 - Each command shows that it is in progress, then the result. A failed command shows an error next to its control.
 - The device serves the page from flash as one gzip file. Keep it small: do not add a large dependency, a web font or an image. The page must work with no internet. Do not load anything from a CDN.
 - Use the latest stable version of each tool and dependency. If you must keep an older version, write the reason next to the pin.
