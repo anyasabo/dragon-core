@@ -41,7 +41,7 @@ These decisions block items. The item that each decision blocks is in parenthese
 | OD6 | The dashboard temperature presets: a confirmation dialog, or remove them. | A confirmation dialog. | S6 |
 | OD7 | The release check in the browser (a request to `api.github.com`): remove it, or make it a setting that is off by default. | Decided (Anya, 2026-12-05): a setting, on by default. The page checks at most once a day, not at each load. | V4 |
 | OD8 | The transport of the read token: a session cookie, as the review proposes. | The session cookie (`HttpOnly`, `SameSite=Strict`). `EventSource` cannot send a header. | V3 |
-| OD9 | The hosts in `frame-ancestors` for the Fluidd iframe. | A setting with a list of hosts. The default is `'self'`. | V2 |
+| OD9 | The hosts in `frame-ancestors` for the Fluidd iframe. | Decided (Anya, 2026-12-05): not now. Send `frame-ancestors 'none'` and remove the iframe CSS. Later, for Klipper users: a setting with a list of hosts that can embed the page. | V2 |
 | OD10 | The redesign to one main screen with a mode control (Off, Auto, Manual, Dry). | Yes, after the accessibility phase. | D3 |
 | OD11 | A short temperature history on the device (for example 30 min at 10 s). | Decided (Anya, 2026-12-05): no. The chart shows only the live data since the page opened. The page does not link to Grafana. | D2 |
 | OD12 | The languages after English, and where the catalogs go (in the gzip file or as separate files). | English only until a translator volunteers. Keep each catalog as a separate file. | I4 |
