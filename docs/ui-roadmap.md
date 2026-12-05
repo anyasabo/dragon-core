@@ -43,7 +43,7 @@ These decisions block items. The item that each decision blocks is in parenthese
 | OD8 | The transport of the read token: a session cookie, as the review proposes. | The session cookie (`HttpOnly`, `SameSite=Strict`). `EventSource` cannot send a header. | V3 |
 | OD9 | The hosts in `frame-ancestors` for the Fluidd iframe. | A setting with a list of hosts. The default is `'self'`. | V2 |
 | OD10 | The redesign to one main screen with a mode control (Off, Auto, Manual, Dry). | Yes, after the accessibility phase. | D3 |
-| OD11 | A short temperature history on the device (for example 30 min at 10 s). | Yes, if the RAM is available. | D2 |
+| OD11 | A short temperature history on the device (for example 30 min at 10 s). | Decided (Anya, 2026-12-05): no. The chart shows only the live data since the page opened. The page does not link to Grafana. | D2 |
 | OD12 | The languages after English, and where the catalogs go (in the gzip file or as separate files). | English only until a translator volunteers. Keep each catalog as a separate file. | I4 |
 
 ## Phase 1: foundations
