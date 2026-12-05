@@ -10,8 +10,12 @@
     {
       "customType": "regex",
       "description": "The ESP-IDF versions of the fixture builds",
-      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
-      "matchStrings": ["esp_idf_version: (?<currentValue>v\\d+\\.\\d+(?:\\.\\d+)?)\\n"],
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "esp_idf_version: (?<currentValue>v\\d+\\.\\d+(?:\\.\\d+)?)\\n"
+      ],
       "depNameTemplate": "espressif/esp-idf",
       "datasourceTemplate": "github-releases"
     }
@@ -19,15 +23,31 @@
   "packageRules": [
     {
       "description": "The v5.3 fixture build checks the oldest supported ESP-IDF line: patch updates only",
-      "matchDepNames": ["espressif/esp-idf"],
+      "matchDepNames": [
+        "espressif/esp-idf"
+      ],
       "matchCurrentVersion": "/^v5\\.3/",
       "allowedVersions": "<5.4"
     },
     {
       "description": "Group the GitHub Actions",
-      "matchManagers": ["github-actions"],
-      "matchDepTypes": ["action"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action"
+      ],
       "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Keep the numeric ubuntu tag (26.10). The codename tag (stonking-...) is the same image, and Renovate proposes it as an update",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchDepNames": [
+        "ubuntu"
+      ],
+      "allowedVersions": "/^\\d+\\.\\d+$/"
     }
   ]
 }
