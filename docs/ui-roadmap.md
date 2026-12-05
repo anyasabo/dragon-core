@@ -15,12 +15,12 @@ Phase 1 comes first, but it is not priority 1. It gives the tests and the tools 
 
 How to use the roadmap:
 
-- Each item is one pull request. Do the items of a phase in the order of their IDs, unless the dependencies of an item allow a different order.
+- Commit each item on the `fork` branch, as one or more commits. Do the items of a phase in the order of their IDs, unless the dependencies of an item allow a different order. The items are not pull requests.
 - Before you start an item, read its dependencies and its owner decision. If the owner did not make the decision, stop and ask.
 - Write the test of the item first. Make sure that the test fails. Then make the change.
 - Each line reference is to `app.html` at fork commit [6d01297][app-root], unless the reference names a different file. After the source split (F3), find the code by the function name.
 - The measurements are in the section "Measurements". The IDs M1 to M6 refer to them.
-- Use the branch name `anya/ui-ITEM`, for example `anya/ui-f1`.
+- If two agents work at the same time, each uses its own branch `anya/ui-ITEM` (for example `anya/ui-f1`) and merges it into `fork`.
 - Never send a request to the real heater or to a different LAN device. Use the fixtures and the mocks. Only the owner captures new fixtures from the heater.
 
 Sizes: S is less than one day of work, M is one to three days, L is more than three days.
@@ -33,13 +33,13 @@ These decisions block items. The item that each decision blocks is in parenthese
 
 | ID | Decision | Recommendation | Blocks |
 |----|----------|----------------|--------|
-| OD1 | Merge `anya/boot-mode` of DragonBreath into the fork branch and flash it. | Yes. The UI control needs the setting on the device. | S8 |
+| OD1 | Merge `anya/boot-mode` of DragonBreath into the fork branch and flash it. | Decided (Anya, 2026-12-05): yes. It is in DragonBreath `fork` f304f50. Anya flashes it after the current print. | S8 |
 | OD2 | Keep the build output `www/app.html` in git, or run Node in the ESP-IDF build. | Keep it in git. If it is not current, CI fails. Then the firmware build does not need Node. | F3 |
 | OD3 | The bundler: Vite or esbuild. | Vite with `vite-plugin-singlefile`. It gives the build and the dev server in one tool. | F3, F4 |
 | OD4 | The view layer: plain TypeScript with DOM calls, or Preact (about 4 to 5 KB gzip). | Preact with TSX for new DragonBreath components. A view made from the state stops the stale texts. | S2 |
 | OD5 | The other four products (DragonVent, DragonStatus, DragonWheeze, DragonPWR) stay in the bundle, or the build makes a DragonBreath-only file. | Keep them in the bundle for now. Give them no new work. | F3 |
 | OD6 | The dashboard temperature presets: a confirmation dialog, or remove them. | A confirmation dialog. | S6 |
-| OD7 | The release check in the browser (a request to `api.github.com`): remove it, or make it a setting that is off by default. | Make it a setting, off by default. | V4 |
+| OD7 | The release check in the browser (a request to `api.github.com`): remove it, or make it a setting that is off by default. | Decided (Anya, 2026-12-05): a setting, on by default. The page checks at most once a day, not at each load. | V4 |
 | OD8 | The transport of the read token: a session cookie, as the review proposes. | The session cookie (`HttpOnly`, `SameSite=Strict`). `EventSource` cannot send a header. | V3 |
 | OD9 | The hosts in `frame-ancestors` for the Fluidd iframe. | A setting with a list of hosts. The default is `'self'`. | V2 |
 | OD10 | The redesign to one main screen with a mode control (Off, Auto, Manual, Dry). | Yes, after the accessibility phase. | D3 |
@@ -154,6 +154,8 @@ These items do not change the behavior of the page. They make each later change 
 - **Size:** M.
 
 ## Phase 2: correct state and safety
+
+We own the firmware and the page. If the API does not fit what the page needs, change the API. Do not make the page guess. Change the firmware, `docs/api-v2.md`, the contract check and the page in the same item. Keep the `/metrics` names stable, because the Grafana dashboards read them.
 
 ### S1. Firmware: action, reason and printer state in `/api/v2/state`
 
