@@ -1,5 +1,7 @@
 # Web UI roadmap: the DragonBreath control page
 
+**Replaced on 2026-12-05.** A new UI for DragonBreath only replaces this page. The plan is `docs/ui-roadmap.md` in the DragonBreath fork (`fork` 2aec122). This file stays as research: its findings and measurements are inputs to that plan.
+
 ## Goal and use
 
 This roadmap tells the order of the work on the web UI of the chamber heater. The UI is one file, `components/dc_ui/www/app.html`. The DragonBreath firmware serves it from flash as one gzip file.

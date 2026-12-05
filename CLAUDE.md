@@ -4,6 +4,8 @@ This is the fork of dragon-core that the DragonBreath fork uses. `fork` is the p
 
 ## Web UI brief (`components/dc_ui`)
 
+A new UI for DragonBreath only replaces this page. Its brief and plan are in the DragonBreath fork (`CLAUDE.md`, `docs/ui-roadmap.md`). Do not start new work on `dc_ui` from this brief.
+
 The web UI is the control page of a chamber heater inside a 3D printer enclosure. The device is on a home LAN. A person opens the page on a phone next to the printer or on a desktop. The person wants to know the state at a glance, and to change it safely.
 
 ### Priorities, in this order
