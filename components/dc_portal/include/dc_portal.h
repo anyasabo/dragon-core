@@ -18,6 +18,8 @@ typedef esp_err_t (*dc_portal_apply_fn)(const cJSON *values, void *ctx,
 typedef bool (*dc_portal_authorize_fn)(httpd_req_t *req, void *ctx);
 typedef esp_err_t (*dc_portal_reset_fn)(void *ctx);
 typedef esp_err_t (*dc_portal_register_fn)(httpd_handle_t server, void *ctx);
+// Serves the page of the product for one GET request. It must send a complete response.
+typedef esp_err_t (*dc_portal_page_fn)(httpd_req_t *req, void *ctx);
 
 typedef enum {
     DC_PORTAL_OPERATION_OTA = 0,
@@ -52,6 +54,10 @@ typedef struct {
     // Optional product server tuning. Core copies this value, installs wildcard
     // matching, and raises max_uri_handlers when the supplied value is too small.
     const httpd_config_t *httpd_config;
+    // Optional. If set, it serves "/", "/setup" and the catch-all GET route (the captive
+    // portal) in place of the shared SPA of dc_ui. The product can then serve the dc_ui
+    // page at its own route (dc_ui_spa_asset()).
+    dc_portal_page_fn serve_page;
     void *ctx;
 } dc_portal_config_t;
 

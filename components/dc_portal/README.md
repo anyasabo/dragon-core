@@ -17,6 +17,7 @@ Products supply identity, their API route table, and optional callbacks:
 - `validate_image` restricts which ESP-IDF project identities may be selected
   for the next boot after an otherwise valid OTA upload.
 - `factory_reset` clears product settings before core clears Wi-Fi credentials.
+- `serve_page` serves the page of the product at `/`, `/setup` and each GET that no other route takes, which includes the captive portal. Without it, core serves the `dc_ui` page. A product with its own page can serve the `dc_ui` page at a different route with `dc_ui_spa_asset()`.
 - `httpd_config` and `register_product_routes` preserve product server tuning and
   allow an existing API implementation to register routes without owning the
   server lifecycle.

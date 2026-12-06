@@ -143,6 +143,7 @@ static esp_err_t require_auth(httpd_req_t *req)
 
 static esp_err_t spa_get(httpd_req_t *req)
 {
+    if (s_config.serve_page) return s_config.serve_page(req, s_config.ctx);
     dc_ui_asset_t asset = dc_ui_spa_asset();
 
     // Cache the SPA with an ETag tied to the firmware build (the app's ELF
