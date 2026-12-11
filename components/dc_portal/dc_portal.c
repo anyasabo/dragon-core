@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "dc_evlog.h"
+#ifdef DC_PORTAL_HAVE_DC_UI
 #include "dc_ui.h"
+#endif
 #include "dc_wifi.h"
 #include "esp_app_desc.h"
 #include "esp_idf_version.h"
@@ -144,6 +146,10 @@ static esp_err_t require_auth(httpd_req_t *req)
 static esp_err_t spa_get(httpd_req_t *req)
 {
     if (s_config.serve_page) return s_config.serve_page(req, s_config.ctx);
+#ifndef DC_PORTAL_HAVE_DC_UI
+    // The build has no dc_ui and the product gives no page.
+    return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no page");
+#else
     dc_ui_asset_t asset = dc_ui_spa_asset();
 
     // Cache the SPA with an ETag tied to the firmware build (the app's ELF
@@ -173,6 +179,7 @@ static esp_err_t spa_get(httpd_req_t *req)
     httpd_resp_set_hdr(req, "ETag", etag);
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
     return httpd_resp_send(req, (const char *)asset.data, asset.len);
+#endif
 }
 
 // True if a request gets the setup-portal rules (no auth for provisioning). The

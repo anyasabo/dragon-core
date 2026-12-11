@@ -56,7 +56,8 @@ typedef struct {
     const httpd_config_t *httpd_config;
     // Optional. If set, it serves "/", "/setup" and the catch-all GET route (the captive
     // portal) in place of the shared SPA of dc_ui. The product can then serve the dc_ui
-    // page at its own route (dc_ui_spa_asset()).
+    // page at its own route (dc_ui_spa_asset()). dc_ui is optional: if the build has no
+    // dc_ui and this callback is NULL, these routes answer 404.
     dc_portal_page_fn serve_page;
     void *ctx;
 } dc_portal_config_t;
