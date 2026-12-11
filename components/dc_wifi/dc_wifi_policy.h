@@ -25,3 +25,14 @@ bool dc_wifi_sta_link_allowed(dc_wifi_state_t state);
 // own (portal switch, late-join drop, esp_wifi_stop) with reason ASSOC_LEAVE: it
 // must not hide the real cause, for example a wrong password.
 bool dc_wifi_disc_reason_relevant(dc_wifi_state_t state);
+
+// Fill the STA config of a join from the saved credentials. The caller checked
+// them with dc_wifi_ssid_valid() and dc_wifi_password_valid(). A longer string
+// is cut at the size of the field.
+// STANDARD scans all channels and joins the strongest AP with the SSID
+// (WIFI_ALL_CHANNEL_SCAN + WIFI_CONNECT_AP_BY_SIGNAL). The ESP-IDF default fast
+// scan stops at the first AP with the SSID and does not compare signals.
+// CONSTRAINED keeps the fast scan (see dc_wifi_policy.c). No profile sets an RSSI
+// floor, so a network with only weak APs stays reachable.
+void dc_wifi_fill_sta_config(wifi_config_t *cfg, const char *ssid, const char *pass,
+                             dc_wifi_radio_profile_t radio);

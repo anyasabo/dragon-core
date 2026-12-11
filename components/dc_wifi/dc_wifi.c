@@ -478,13 +478,8 @@ static void start_sta_mode(const char *ssid, const char *pass)
     ESP_LOGI(TAG, "connecting to %s", ssid);
     snprintf(s_sta_ssid, sizeof s_sta_ssid, "%s", ssid);   // remember for a failed-join message
 
-    wifi_config_t sta = {0};
-    memcpy(sta.sta.ssid, ssid, strlen(ssid));
-    memcpy(sta.sta.password, pass, strlen(pass));
-    // Default fast-scan (grab the first matching AP and stick to it). In a mesh
-    // an all-channel + by-signal scan re-picks a node every retry and thrashes
-    // between nodes on different channels — associating but never completing
-    // DHCP. Fast-scan is stickier and far more reliable here.
+    wifi_config_t sta;
+    dc_wifi_fill_sta_config(&sta, ssid, pass, s_radio);   // scan method: see there
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
@@ -507,11 +502,8 @@ static void start_sta_ap_mode(const char *ssid, const char *pass,
     snprintf(s_sta_ssid, sizeof s_sta_ssid, "%s", ssid);
     apply_ap_ip(ap_cfg->ip);
 
-    wifi_config_t sta = {0};
-    memcpy(sta.sta.ssid, ssid, strlen(ssid));
-    memcpy(sta.sta.password, pass, strlen(pass));
-    // Default fast-scan (see start_sta_mode) — stickier than all-channel/by-signal
-    // in a mesh, which thrashes between nodes and fails to complete DHCP.
+    wifi_config_t sta;
+    dc_wifi_fill_sta_config(&sta, ssid, pass, s_radio);   // scan method: see there
 
     wifi_config_t ap;
     fill_ap_wifi_config(&ap, ap_cfg);
@@ -557,6 +549,15 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             ESP_LOGW(TAG, "late STA association while in the setup portal; dropping it");
             esp_wifi_disconnect();
             return;
+        }
+        // Log the AP of the join, so the log shows a join to a far AP.
+        const wifi_event_sta_connected_t *c = (const wifi_event_sta_connected_t *)data;
+        wifi_ap_record_t ap;
+        int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+        if (c) {
+            ESP_LOGI(TAG, "joined AP %02x:%02x:%02x:%02x:%02x:%02x channel %u rssi %d dBm",
+                     c->bssid[0], c->bssid[1], c->bssid[2], c->bssid[3], c->bssid[4],
+                     c->bssid[5], (unsigned)c->channel, rssi);
         }
         // L2 associated. CONSTRAINED arms the no-DHCP-IP watchdog until GOT_IP fires
         // (drops a node that admits but won't lease); STANDARD relies on the driver's
