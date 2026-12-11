@@ -18,6 +18,7 @@ Products supply identity, their API route table, and optional callbacks:
   for the next boot after an otherwise valid OTA upload.
 - `factory_reset` clears product settings before core clears Wi-Fi credentials.
 - `serve_page` serves the page of the product at `/`, `/setup` and each GET that no other route takes, which includes the captive portal. Without it, core serves the `dc_ui` page. A product with its own page can serve the `dc_ui` page at a different route with `dc_ui_spa_asset()`. `dc_ui` is optional: if the build has no `dc_ui`, core does not link it. Then a GET without `serve_page` gets a 404.
+- `run_route` runs the handler of each built-in route, with the registered pattern. A product can measure these requests with the code of its own routes, for example a request duration metric by route and status code.
 - `httpd_config` and `register_product_routes` preserve product server tuning and
   allow an existing API implementation to register routes without owning the
   server lifecycle.

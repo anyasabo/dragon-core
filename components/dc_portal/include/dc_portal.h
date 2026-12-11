@@ -20,6 +20,10 @@ typedef esp_err_t (*dc_portal_reset_fn)(void *ctx);
 typedef esp_err_t (*dc_portal_register_fn)(httpd_handle_t server, void *ctx);
 // Serves the page of the product for one GET request. It must send a complete response.
 typedef esp_err_t (*dc_portal_page_fn)(httpd_req_t *req, void *ctx);
+// Runs one request of a built-in route. route is the registered pattern, for example
+// "/api/v1/system/update" or "/*". It must call handler(req) one time and return its result.
+typedef esp_err_t (*dc_portal_run_route_fn)(httpd_req_t *req, const char *route,
+                                            esp_err_t (*handler)(httpd_req_t *req), void *ctx);
 
 typedef enum {
     DC_PORTAL_OPERATION_OTA = 0,
@@ -59,6 +63,12 @@ typedef struct {
     // page at its own route (dc_ui_spa_asset()). dc_ui is optional: if the build has no
     // dc_ui and this callback is NULL, these routes answer 404.
     dc_portal_page_fn serve_page;
+    // Optional. If set, core runs the handler of each built-in route through it: "/",
+    // "/setup", the catch-all, "/console", "/update" and the /api/v1 routes. Thus a product
+    // can measure these requests (for example the duration and the status code) with the
+    // code of its own routes. The routes of product_routes and register_product_routes do
+    // not go through it.
+    dc_portal_run_route_fn run_route;
     void *ctx;
 } dc_portal_config_t;
 

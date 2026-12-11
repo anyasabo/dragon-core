@@ -645,15 +645,17 @@ static esp_err_t register_handler(const httpd_uri_t *handler)
     return err;
 }
 
-// Run a built-in handler. If it sent a response but did not read all of the
-// body, return ESP_FAIL. Then httpd closes the socket and does not read the
-// rest of the body (see dc_portal_body_unread()).
+// Run a built-in handler, through the run_route callback of the product if it has one. If
+// the handler sent a response but did not read all of the body, return ESP_FAIL. Then httpd
+// closes the socket and does not read the rest of the body (see dc_portal_body_unread()).
 static esp_err_t builtin_handler(httpd_req_t *req)
 {
     const httpd_uri_t *route = req->user_ctx;
     req->user_ctx = route->user_ctx;
     s_body_read = 0;
-    esp_err_t err = route->handler(req);
+    esp_err_t err = s_config.run_route
+        ? s_config.run_route(req, route->uri, route->handler, s_config.ctx)
+        : route->handler(req);
     if (err == ESP_OK && dc_portal_body_unread(req->content_len, s_body_read)) return ESP_FAIL;
     return err;
 }
