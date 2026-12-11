@@ -58,6 +58,7 @@ static int64_t s_status_us = 0;  // monotonic timestamp of last complete status 
 static int64_t s_material_us = 0; // monotonic timestamp of last material sample
 static dc_prusa_stats_t s_stats = {0};   // under s_lock
 static dc_prusa_poll_log_t s_poll_log = {0};   // only the poll task touches it
+static bool s_cfg_changed = false;   // under s_lock: set_config() ran, the poll task resets s_poll_log
 
 const char *dc_prusa_fail_kind_str(dc_prusa_fail_kind_t kind)
 {
@@ -345,7 +346,12 @@ static void poll_once(esp_http_client_handle_t client, char *url, size_t url_sz)
     dc_prusa_config_t cfg;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     cfg = s_cfg;
+    bool cfg_changed = s_cfg_changed;
+    s_cfg_changed = false;
     xSemaphoreGive(s_lock);
+    // A new host or key starts a new failure streak: its first failure gets a
+    // log line, also if it fails as the old one did, and the backoff restarts.
+    if (cfg_changed) s_poll_log = (dc_prusa_poll_log_t){0};
 
     snprintf(url, url_sz, "http://%s:%u/api/v1/status", cfg.host, (unsigned)cfg.port);
     s_resp[0] = '\0';
@@ -415,7 +421,7 @@ static void poll_task(void *arg)
         // dc_prusa_set_config() ends the wait early, so a fixed host or key does
         // not wait for the backoff of a failed one.
         (void)ulTaskNotifyTake(pdTRUE,
-                               pdMS_TO_TICKS(dc_prusa_poll_delay_ms(s_poll_log.streak)));
+                               pdMS_TO_TICKS(dc_prusa_poll_delay_ms(&s_poll_log)));
     }
 }
 
@@ -526,7 +532,12 @@ esp_err_t dc_prusa_set_config(const dc_prusa_config_t *cfg)
     apply_defaults(&c);
     esp_err_t err = nvs_save(&c);
     if (err != ESP_OK) return err;
-    if (s_lock) { xSemaphoreTake(s_lock, portMAX_DELAY); s_cfg = c; xSemaphoreGive(s_lock); }
+    if (s_lock) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_cfg = c;
+        s_cfg_changed = true;
+        xSemaphoreGive(s_lock);
+    }
     if (s_task) xTaskNotifyGive(s_task);   // poll now, not after the backoff
     return ESP_OK;
 }

@@ -18,6 +18,9 @@
 // not. The printer takes about 30 s to boot, so it is found within about one
 // boot time after it comes up. The delay does not change the freshness rule
 // (dc_prusa_freshness.h): the first failure already sets the state to offline.
+// Only a failed connect backs off. The other kinds come from a printer that
+// answers, for example with all its HTTP sockets in use during a print. A
+// longer delay there keeps the heater off the printer follow for longer.
 #define DC_PRUSA_POLL_PERIOD_MS     5000u
 #define DC_PRUSA_POLL_MAX_DELAY_MS  30000u
 
@@ -69,12 +72,15 @@ dc_prusa_poll_log_success(dc_prusa_poll_log_t *st, dc_prusa_poll_log_t *ended)
     return DC_PRUSA_POLL_LOG_RECOVERED;
 }
 
-// The delay before the next poll after `streak` failed polls in a row: the normal
-// period after 0 or 1 failures, then doubled for each failure, up to the maximum.
-// One lost poll thus does not delay the recovery.
-static inline uint32_t dc_prusa_poll_delay_ms(uint32_t streak)
+// The delay before the next poll. If the last poll failed to connect, the delay
+// is the normal period after 0 or 1 failures, then doubled for each failure, up
+// to the maximum. One lost poll thus does not delay the recovery. After a success
+// or another kind of failure, the delay is the normal period.
+static inline uint32_t dc_prusa_poll_delay_ms(const dc_prusa_poll_log_t *st)
 {
     uint32_t delay = DC_PRUSA_POLL_PERIOD_MS;
+    if (st->streak == 0 || st->kind != DC_PRUSA_FAIL_CONNECT) return delay;
+    uint32_t streak = st->streak;
     for (uint32_t i = 1; i < streak && delay < DC_PRUSA_POLL_MAX_DELAY_MS; i++)
         delay *= 2;
     return delay < DC_PRUSA_POLL_MAX_DELAY_MS ? delay : DC_PRUSA_POLL_MAX_DELAY_MS;

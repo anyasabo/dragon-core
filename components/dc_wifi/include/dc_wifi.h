@@ -94,7 +94,8 @@ bool dc_wifi_password_valid(const char *password);
 bool dc_wifi_hostname_valid(const char *hostname);
 
 // Radio tuning profile. STANDARD is stock ESP-IDF STA behavior — modem power-save
-// on, a short connect-retry budget, and no DHCP-lease watchdog — and is correct for
+// on, a short connect-retry budget, and no DHCP-lease watchdog — except the scan:
+// it joins the strongest AP with the SSID (dc_wifi_fill_sta_config). It is correct for
 // products with a normal antenna (DragonBreath, DragonVent). CONSTRAINED hardens the
 // STA path for the ESP32-C3 SuperMini's weak PCB antenna and mesh-DHCP flakiness:
 // modem power-save off (so the radio can't sleep through a DHCP OFFER/ACK), a

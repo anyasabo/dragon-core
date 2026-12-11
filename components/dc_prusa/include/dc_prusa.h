@@ -89,6 +89,10 @@ typedef struct {
     uint32_t status_age_ms;      // age of last complete status; UINT32_MAX if unavailable
 } dc_prusa_status_t;
 
+// Start the poller if a host is configured. Side effect: it sets the ESP-IDF log
+// tags esp-tls, transport_base and HTTP_CLIENT to ESP_LOG_NONE for the rest of
+// the boot, also for other clients in the app (dc_prusa logs its own failures).
+// An app that needs those lines can set the levels again after this call.
 esp_err_t dc_prusa_start(void);
 
 // Overwrite the saved config. Safe before dc_prusa_start(); if the poller is

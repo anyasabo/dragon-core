@@ -194,17 +194,28 @@ static void test_poll_log(void)
                DC_PRUSA_POLL_LOG_NONE);
 }
 
+static uint32_t delay_after(dc_prusa_fail_kind_t kind, uint32_t streak)
+{
+    dc_prusa_poll_log_t st = { .streak = streak, .kind = kind };
+    return dc_prusa_poll_delay_ms(&st);
+}
+
 // The poll delay grows while the printer stays unreachable, and is the normal
 // period after one failure, so a short loss does not delay the recovery.
+// A printer that answers with an error keeps the normal period.
 static void test_poll_delay(void)
 {
-    expect_u32("delay online", dc_prusa_poll_delay_ms(0), 5000);
-    expect_u32("delay 1 failure", dc_prusa_poll_delay_ms(1), 5000);
-    expect_u32("delay 2 failures", dc_prusa_poll_delay_ms(2), 10000);
-    expect_u32("delay 3 failures", dc_prusa_poll_delay_ms(3), 20000);
-    expect_u32("delay 4 failures", dc_prusa_poll_delay_ms(4), 30000);
-    expect_u32("delay 1000 failures", dc_prusa_poll_delay_ms(1000), 30000);
-    expect_u32("delay max streak", dc_prusa_poll_delay_ms(UINT32_MAX), 30000);
+    expect_u32("delay online", delay_after(DC_PRUSA_FAIL_CONNECT, 0), 5000);
+    expect_u32("delay 1 failure", delay_after(DC_PRUSA_FAIL_CONNECT, 1), 5000);
+    expect_u32("delay 2 failures", delay_after(DC_PRUSA_FAIL_CONNECT, 2), 10000);
+    expect_u32("delay 3 failures", delay_after(DC_PRUSA_FAIL_CONNECT, 3), 20000);
+    expect_u32("delay 4 failures", delay_after(DC_PRUSA_FAIL_CONNECT, 4), 30000);
+    expect_u32("delay 1000 failures", delay_after(DC_PRUSA_FAIL_CONNECT, 1000), 30000);
+    expect_u32("delay max streak", delay_after(DC_PRUSA_FAIL_CONNECT, UINT32_MAX), 30000);
+    expect_u32("delay no response", delay_after(DC_PRUSA_FAIL_RESPONSE, 10), 5000);
+    expect_u32("delay http status", delay_after(DC_PRUSA_FAIL_HTTP_STATUS, 10), 5000);
+    expect_u32("delay auth", delay_after(DC_PRUSA_FAIL_AUTH, 10), 5000);
+    expect_u32("delay body", delay_after(DC_PRUSA_FAIL_BODY, 10), 5000);
 }
 
 // One hour with the printer off: the poll task waits the delay plus the 4 s
@@ -220,7 +231,7 @@ static void test_offline_hour(void)
         if (dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, now) !=
             DC_PRUSA_POLL_LOG_NONE)
             lines++;
-        now += (int64_t)dc_prusa_poll_delay_ms(st.streak) * 1000;
+        now += (int64_t)dc_prusa_poll_delay_ms(&st) * 1000;
     }
     expect_u32("offline hour: lines", lines, 6);
     int ok = polls <= 110;
