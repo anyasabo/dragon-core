@@ -3,6 +3,7 @@
 #include "dc_prusa_freshness.h"
 #include "dc_prusa_material.h"
 #include "dc_prusa_parse.h"
+#include "dc_prusa_poll_log.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -23,7 +24,8 @@ static const char *TAG = "dc_prusa";
 #define KEY_PORT      "pr_port"
 #define KEY_APIKEY    "pr_key"
 
-#define POLL_PERIOD_MS   5000         // socket-starved nhttp: 5 s comfortable
+// The poll period (5 s, socket-starved nhttp) and the backoff while the printer
+// does not answer are in dc_prusa_poll_log.h.
 #define HTTP_TIMEOUT_MS  4000         // /api/v1/status (the freshness-critical poll)
 // ESP-IDF applies this timeout to each network operation/read, not to the whole
 // response. A fragmented /job response can therefore run longer than this.
@@ -54,6 +56,20 @@ _Static_assert(sizeof(s_status.printer_state) == DC_PRUSA_STATE_MAX,
                "printer_state and the parsed state must have the same size");
 static int64_t s_status_us = 0;  // monotonic timestamp of last complete status sample
 static int64_t s_material_us = 0; // monotonic timestamp of last material sample
+static dc_prusa_stats_t s_stats = {0};   // under s_lock
+static dc_prusa_poll_log_t s_poll_log = {0};   // only the poll task touches it
+
+const char *dc_prusa_fail_kind_str(dc_prusa_fail_kind_t kind)
+{
+    switch (kind) {
+    case DC_PRUSA_FAIL_CONNECT:     return "connect";
+    case DC_PRUSA_FAIL_RESPONSE:    return "response";
+    case DC_PRUSA_FAIL_HTTP_STATUS: return "http_status";
+    case DC_PRUSA_FAIL_AUTH:        return "auth";
+    case DC_PRUSA_FAIL_BODY:        return "body";
+    default:                        return "?";
+    }
+}
 
 const char *dc_prusa_state_str(dc_prusa_state_t s)
 {
@@ -182,11 +198,11 @@ static void commit_material(const char *material, int64_t status_sample_us)
     xSemaphoreGive(s_lock);
 }
 
-static void set_state(dc_prusa_state_t st)
+// Set the state under the lock. Returns the old state. Only the caller logs.
+static dc_prusa_state_t swap_state(dc_prusa_state_t st)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_status.state != st)
-        ESP_LOGI(TAG, "%s -> %s", dc_prusa_state_str(s_status.state), dc_prusa_state_str(st));
+    dc_prusa_state_t old = s_status.state;
     s_status.state = st;
     s_status.online = (st == DC_PRUSA_ONLINE);
     if (st != DC_PRUSA_ONLINE) {
@@ -195,6 +211,67 @@ static void set_state(dc_prusa_state_t st)
         s_material_us = 0;
     }
     xSemaphoreGive(s_lock);
+    return old;
+}
+
+static void set_state(dc_prusa_state_t st)
+{
+    dc_prusa_state_t old = swap_state(st);
+    if (old != st)
+        ESP_LOGI(TAG, "%s -> %s", dc_prusa_state_str(old), dc_prusa_state_str(st));
+}
+
+// End a failed status poll: count it, set the state, and log it by the rule of
+// dc_prusa_poll_log.h. `sock_errno` is the errno of the transport (0 if none).
+// The line carries the state change, so set_state() does not log it again.
+static void poll_failed(dc_prusa_state_t st, dc_prusa_fail_kind_t kind,
+                        int32_t detail, int sock_errno)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_stats.failures[kind] < UINT32_MAX) s_stats.failures[kind]++;
+    xSemaphoreGive(s_lock);
+    dc_prusa_state_t old = swap_state(st);
+
+    // CONNECT and RESPONSE carry an esp_err_t, the others an HTTP status.
+    char what[48];
+    if (kind == DC_PRUSA_FAIL_CONNECT || kind == DC_PRUSA_FAIL_RESPONSE)
+        snprintf(what, sizeof what, "%s", esp_err_to_name(detail));
+    else if (kind == DC_PRUSA_FAIL_BODY)
+        snprintf(what, sizeof what, "HTTP 200, no valid status JSON");
+    else
+        snprintf(what, sizeof what, "HTTP %d", (int)detail);
+
+    int64_t now = esp_timer_get_time();
+    switch (dc_prusa_poll_log_failure(&s_poll_log, kind, detail, now)) {
+    case DC_PRUSA_POLL_LOG_FAILURE:
+        ESP_LOGW(TAG, "%s -> %s: %s failed: %s, errno %d (%s)",
+                 dc_prusa_state_str(old), dc_prusa_state_str(st),
+                 dc_prusa_fail_kind_str(kind), what, sock_errno,
+                 sock_errno ? strerror(sock_errno) : "none");
+        break;
+    case DC_PRUSA_POLL_LOG_SUMMARY:
+        ESP_LOGW(TAG, "still %s: %s failed: %s, %u failed polls in %lld s",
+                 dc_prusa_state_str(st), dc_prusa_fail_kind_str(kind), what,
+                 (unsigned)s_poll_log.streak,
+                 (long long)((now - s_poll_log.since_us) / 1000000));
+        break;
+    default:
+        break;
+    }
+}
+
+// End a successful status poll: set ONLINE and log the end of a failure streak.
+static void poll_succeeded(void)
+{
+    dc_prusa_state_t old = swap_state(DC_PRUSA_ONLINE);
+    dc_prusa_poll_log_t ended;
+    if (dc_prusa_poll_log_success(&s_poll_log, &ended) == DC_PRUSA_POLL_LOG_RECOVERED) {
+        ESP_LOGI(TAG, "%s -> online after %u failed polls in %lld s",
+                 dc_prusa_state_str(old), (unsigned)ended.streak,
+                 (long long)((esp_timer_get_time() - ended.since_us) / 1000000));
+    } else if (old != DC_PRUSA_ONLINE) {
+        ESP_LOGI(TAG, "%s -> online", dc_prusa_state_str(old));
+    }
 }
 
 // GET `path` on the configured host into `buf`. Returns bytes read (>= 0) on HTTP
@@ -281,17 +358,36 @@ static void poll_once(esp_http_client_handle_t client, char *url, size_t url_sz)
     esp_http_client_set_header(client, "X-Api-Key", cfg.api_key);
     esp_http_client_set_header(client, "Accept", "application/json");
 
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_stats.polls < UINT32_MAX) s_stats.polls++;
+    xSemaphoreGive(s_lock);
+
     esp_err_t err = esp_http_client_open(client, 0);   // 0 = no request body
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "open %s: %s", url, esp_err_to_name(err));
-        set_state(DC_PRUSA_OFFLINE);
+        poll_failed(DC_PRUSA_OFFLINE, DC_PRUSA_FAIL_CONNECT, err,
+                    esp_http_client_get_errno(client));
         return;
     }
-    esp_http_client_fetch_headers(client);
+    int64_t header_len = esp_http_client_fetch_headers(client);
+    if (header_len < 0) {
+        // ESP_FAIL, or -ESP_ERR_HTTP_EAGAIN after a read timeout.
+        esp_err_t why = header_len == ESP_FAIL ? ESP_FAIL : (esp_err_t)-header_len;
+        int sock_errno = esp_http_client_get_errno(client);
+        esp_http_client_close(client);
+        poll_failed(DC_PRUSA_OFFLINE, DC_PRUSA_FAIL_RESPONSE, why, sock_errno);
+        return;
+    }
     int status = esp_http_client_get_status_code(client);
-    if (status == 401) { esp_http_client_close(client); set_state(DC_PRUSA_AUTH_FAILED); return; }
-    if (status != 200)  { esp_http_client_close(client); ESP_LOGW(TAG, "poll HTTP %d", status);
-                          set_state(DC_PRUSA_OFFLINE); return; }
+    if (status == 401) {
+        esp_http_client_close(client);
+        poll_failed(DC_PRUSA_AUTH_FAILED, DC_PRUSA_FAIL_AUTH, status, 0);
+        return;
+    }
+    if (status != 200) {
+        esp_http_client_close(client);
+        poll_failed(DC_PRUSA_OFFLINE, DC_PRUSA_FAIL_HTTP_STATUS, status, 0);
+        return;
+    }
     int total = 0, r;
     while (total < RESP_MAX - 1 &&
            (r = esp_http_client_read(client, s_resp + total, RESP_MAX - 1 - total)) > 0)
@@ -300,8 +396,11 @@ static void poll_once(esp_http_client_handle_t client, char *url, size_t url_sz)
     esp_http_client_close(client);
     // Fail safe to OFFLINE unless the body parsed as PrusaLink JSON — a wrong host that
     // answers 200 with non-JSON must never look like a connected printer.
-    if (total <= 0 || !parse_status(s_resp)) { set_state(DC_PRUSA_OFFLINE); return; }
-    set_state(DC_PRUSA_ONLINE);
+    if (total <= 0 || !parse_status(s_resp)) {
+        poll_failed(DC_PRUSA_OFFLINE, DC_PRUSA_FAIL_BODY, 200, 0);
+        return;
+    }
+    poll_succeeded();
     // Keep /job I/O out of this task: ESP-IDF's timeout is per network operation,
     // so a fragmented response can outlast the timeout and stall status polling.
     if (s_material_task) xTaskNotifyGive(s_material_task);
@@ -313,7 +412,10 @@ static void poll_task(void *arg)
     static char url[128];
     for (;;) {
         poll_once(s_status_client, url, sizeof(url));
-        vTaskDelay(pdMS_TO_TICKS(POLL_PERIOD_MS));
+        // dc_prusa_set_config() ends the wait early, so a fixed host or key does
+        // not wait for the backoff of a failed one.
+        (void)ulTaskNotifyTake(pdTRUE,
+                               pdMS_TO_TICKS(dc_prusa_poll_delay_ms(s_poll_log.streak)));
     }
 }
 
@@ -361,8 +463,20 @@ esp_err_t dc_prusa_start(void)
     s_cfg = cfg;
     xSemaphoreGive(s_lock);
     set_state(DC_PRUSA_CONNECTING);
-    ESP_LOGI(TAG, "polling http://%s:%u/api/v1/status every %d ms",
-             cfg.host, (unsigned)cfg.port, POLL_PERIOD_MS);
+    ESP_LOGI(TAG, "polling http://%s:%u/api/v1/status every %u ms (up to %u ms while it fails)",
+             cfg.host, (unsigned)cfg.port, DC_PRUSA_POLL_PERIOD_MS, DC_PRUSA_POLL_MAX_DELAY_MS);
+    // While the printer is off, each failed connect gave three ESP-IDF error lines
+    // as well as ours: esp-tls "[sock=N] select() timeout" or "connect() error",
+    // transport_base "Failed to open a new connection: N" and HTTP_CLIENT
+    // "Connection failed, sock < 0". All three are ESP_LOGE, so ESP_LOG_ERROR
+    // keeps them and only ESP_LOG_NONE removes them. poll_failed() logs the same
+    // facts (the esp_err_t name and the socket errno) once for each change.
+    // Other users of these tags lose their lines too. In DragonBreath, only the
+    // read-only Home Assistant MQTT client runs next to dc_prusa, and esp-mqtt
+    // logs its own connect errors under the tag mqtt_client.
+    esp_log_level_set("esp-tls", ESP_LOG_NONE);
+    esp_log_level_set("transport_base", ESP_LOG_NONE);
+    esp_log_level_set("HTTP_CLIENT", ESP_LOG_NONE);
     esp_http_client_config_t status_hc = {
         .url = "http://127.0.0.1/api/v1/status",   // replaced per poll
         .timeout_ms = HTTP_TIMEOUT_MS,
@@ -413,6 +527,7 @@ esp_err_t dc_prusa_set_config(const dc_prusa_config_t *cfg)
     esp_err_t err = nvs_save(&c);
     if (err != ESP_OK) return err;
     if (s_lock) { xSemaphoreTake(s_lock, portMAX_DELAY); s_cfg = c; xSemaphoreGive(s_lock); }
+    if (s_task) xTaskNotifyGive(s_task);   // poll now, not after the backoff
     return ESP_OK;
 }
 
@@ -444,6 +559,19 @@ esp_err_t dc_prusa_get_status(dc_prusa_status_t *out)
         dc_prusa_material_apply_freshness(out, esp_timer_get_time(), material_us);
     }
     dc_prusa_status_apply_freshness(out, esp_timer_get_time(), sample_us);
+    return ESP_OK;
+}
+
+esp_err_t dc_prusa_get_stats(dc_prusa_stats_t *out)
+{
+    if (!out) return ESP_ERR_INVALID_ARG;
+    if (!s_lock) {
+        *out = (dc_prusa_stats_t){0};
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_stats;
+    xSemaphoreGive(s_lock);
     return ESP_OK;
 }
 

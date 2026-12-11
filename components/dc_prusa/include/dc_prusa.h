@@ -44,6 +44,26 @@ typedef enum {
 
 const char *dc_prusa_state_str(dc_prusa_state_t s);
 
+// Why a status poll failed. The values index dc_prusa_stats_t.failures.
+typedef enum {
+    DC_PRUSA_FAIL_CONNECT = 0,   // no TCP connection (refused, timeout, no route)
+    DC_PRUSA_FAIL_RESPONSE,      // connected, but no HTTP response header in time
+    DC_PRUSA_FAIL_HTTP_STATUS,   // an HTTP status other than 200 and 401
+    DC_PRUSA_FAIL_AUTH,          // HTTP 401: wrong or missing X-Api-Key
+    DC_PRUSA_FAIL_BODY,          // HTTP 200 with an empty or unparsable body
+    DC_PRUSA_FAIL_KINDS
+} dc_prusa_fail_kind_t;
+
+// Stable snake_case code for a metric label: "connect", "response",
+// "http_status", "auth", "body" ("?" if out of range).
+const char *dc_prusa_fail_kind_str(dc_prusa_fail_kind_t kind);
+
+// Status poll counters since dc_prusa_start(). All 0 if the poller does not run.
+typedef struct {
+    uint32_t polls;                          // status polls, also the failed ones
+    uint32_t failures[DC_PRUSA_FAIL_KINDS];  // failed status polls by kind
+} dc_prusa_stats_t;
+
 typedef struct {
     char     host[64];    // hostname or IP; empty = unconfigured
     uint16_t port;        // 0 -> default 80
@@ -82,6 +102,9 @@ esp_err_t dc_prusa_get_config(dc_prusa_config_t *out);
 // bed_temp is NaN, bed_target is 0, chamber_temp and chamber_target are NaN, and
 // printer_state and material are empty.
 esp_err_t dc_prusa_get_status(dc_prusa_status_t *out);
+
+// Copy the status poll counters (for a failure-rate metric).
+esp_err_t dc_prusa_get_stats(dc_prusa_stats_t *out);
 
 // Wipe saved PrusaLink config (factory reset).
 esp_err_t dc_prusa_clear_config(void);

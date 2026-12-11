@@ -1,7 +1,9 @@
-// Host unit test for dc_prusa status freshness/fail-cold filtering and the
-// per-tool filament-slot pick used for /api/v1/job material detection.
+// Host unit test for dc_prusa status freshness/fail-cold filtering, the
+// per-tool filament-slot pick used for /api/v1/job material detection, and the
+// log and backoff rules of a failed status poll.
 #include "dc_prusa_freshness.h"
 #include "dc_prusa_material.h"
+#include "dc_prusa_poll_log.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -113,8 +115,124 @@ static void expect_not_online(const char *name, dc_prusa_status_t status)
            (double)status.chamber_temp, (double)status.chamber_target, status.material);
 }
 
+static void expect_log(const char *name, dc_prusa_poll_log_action_t got,
+                       dc_prusa_poll_log_action_t want)
+{
+    int ok = got == want;
+    if (!ok) fails++;
+    printf("[%s] poll log %-22s want=%d got=%d\n", ok ? "PASS" : "FAIL",
+           name, (int)want, (int)got);
+}
+
+static void expect_u32(const char *name, uint32_t got, uint32_t want)
+{
+    int ok = got == want;
+    if (!ok) fails++;
+    printf("[%s] %-31s want=%u got=%u\n", ok ? "PASS" : "FAIL", name,
+           (unsigned)want, (unsigned)got);
+}
+
+#define MIN_US (60LL * 1000000LL)
+
+// The log rule of a failed status poll: one line when the failure starts or
+// changes, one summary each 10 min while it continues, one line at recovery.
+static void test_poll_log(void)
+{
+    dc_prusa_poll_log_t st = {0};
+    dc_prusa_poll_log_t ended;
+
+    expect_log("success, no failure", dc_prusa_poll_log_success(&st, &ended),
+               DC_PRUSA_POLL_LOG_NONE);
+    expect_log("first failure",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 1 * MIN_US),
+               DC_PRUSA_POLL_LOG_FAILURE);
+    expect_log("same failure",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 2 * MIN_US),
+               DC_PRUSA_POLL_LOG_NONE);
+    expect_log("same failure at 9 min",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 10 * MIN_US),
+               DC_PRUSA_POLL_LOG_NONE);
+    expect_log("same failure at 10 min",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 11 * MIN_US),
+               DC_PRUSA_POLL_LOG_SUMMARY);
+    expect_log("after summary",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 12 * MIN_US),
+               DC_PRUSA_POLL_LOG_NONE);
+    expect_log("second summary",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 21 * MIN_US),
+               DC_PRUSA_POLL_LOG_SUMMARY);
+    expect_log("new kind",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_HTTP_STATUS, 503, 22 * MIN_US),
+               DC_PRUSA_POLL_LOG_FAILURE);
+    expect_log("new detail",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_HTTP_STATUS, 500, 23 * MIN_US),
+               DC_PRUSA_POLL_LOG_FAILURE);
+    expect_log("old kind again",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 24 * MIN_US),
+               DC_PRUSA_POLL_LOG_FAILURE);
+    expect_u32("streak counts each failure", st.streak, 9);
+
+    expect_log("recovery", dc_prusa_poll_log_success(&st, &ended),
+               DC_PRUSA_POLL_LOG_RECOVERED);
+    expect_u32("recovery reports the streak", ended.streak, 9);
+    int ok = ended.since_us == 1 * MIN_US;
+    if (!ok) fails++;
+    printf("[%s] recovery reports the start\n", ok ? "PASS" : "FAIL");
+    expect_u32("recovery resets the streak", st.streak, 0);
+    expect_log("second success", dc_prusa_poll_log_success(&st, &ended),
+               DC_PRUSA_POLL_LOG_NONE);
+
+    // A new outage after a recovery logs its first failure again, also with
+    // the same kind as the last outage.
+    expect_log("new outage",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 25 * MIN_US),
+               DC_PRUSA_POLL_LOG_FAILURE);
+
+    // A failure that started before a backwards clock step does not log a summary.
+    expect_log("clock rollback",
+               dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, 1 * MIN_US),
+               DC_PRUSA_POLL_LOG_NONE);
+}
+
+// The poll delay grows while the printer stays unreachable, and is the normal
+// period after one failure, so a short loss does not delay the recovery.
+static void test_poll_delay(void)
+{
+    expect_u32("delay online", dc_prusa_poll_delay_ms(0), 5000);
+    expect_u32("delay 1 failure", dc_prusa_poll_delay_ms(1), 5000);
+    expect_u32("delay 2 failures", dc_prusa_poll_delay_ms(2), 10000);
+    expect_u32("delay 3 failures", dc_prusa_poll_delay_ms(3), 20000);
+    expect_u32("delay 4 failures", dc_prusa_poll_delay_ms(4), 30000);
+    expect_u32("delay 1000 failures", dc_prusa_poll_delay_ms(1000), 30000);
+    expect_u32("delay max streak", dc_prusa_poll_delay_ms(UINT32_MAX), 30000);
+}
+
+// One hour with the printer off: the poll task waits the delay plus the 4 s
+// connect timeout. Before this rule, each poll gave 4 lines (about 1600 in 1 h).
+static void test_offline_hour(void)
+{
+    dc_prusa_poll_log_t st = {0};
+    int64_t now = 0;
+    uint32_t polls = 0, lines = 0;
+    while (now < 60 * MIN_US) {
+        now += 4000000LL;   // connect timeout
+        polls++;
+        if (dc_prusa_poll_log_failure(&st, DC_PRUSA_FAIL_CONNECT, 0x7002, now) !=
+            DC_PRUSA_POLL_LOG_NONE)
+            lines++;
+        now += (int64_t)dc_prusa_poll_delay_ms(st.streak) * 1000;
+    }
+    expect_u32("offline hour: lines", lines, 6);
+    int ok = polls <= 110;
+    if (!ok) fails++;
+    printf("[%s] offline hour: polls %u <= 110\n", ok ? "PASS" : "FAIL", (unsigned)polls);
+}
+
 int main(void)
 {
+    test_poll_log();
+    test_poll_delay();
+    test_offline_hour();
     // Timeout boundary: exactly 15 s remains fresh; the first microsecond after
     // it is stale. A backwards monotonic clock is clamped to age zero.
     expect_fresh("never received", 1000000LL, 0, 0);
