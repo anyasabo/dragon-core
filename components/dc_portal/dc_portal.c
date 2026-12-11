@@ -672,6 +672,11 @@ esp_err_t dc_portal_start(const dc_portal_config_t *config)
     if (!config || !config->product || !config->display_name) return ESP_ERR_INVALID_ARG;
     if (s_httpd) return ESP_ERR_INVALID_STATE;
     s_config = *config;
+#ifndef DC_PORTAL_HAVE_DC_UI
+    // Not an error: a product can serve only its API. Tell the integrator who forgot a page.
+    if (!config->serve_page)
+        ESP_LOGW(TAG, "the build has no dc_ui and the product gives no serve_page: / gives 404");
+#endif
     s_ap_mode = dc_wifi_state() == DC_WIFI_STATE_AP_PORTAL;
     httpd_config_t http = HTTPD_DEFAULT_CONFIG();
     if (config->httpd_config) http = *config->httpd_config;
